@@ -1,0 +1,49 @@
+namespace tribunal
+
+// The regression witnesses. Each test pins one behavior by
+// name. The property suites prove the classes; these pin
+// the instances. A failing witness means the behavior
+// changed, and the change stands named before anything
+// else moves.
+
+test "witness W1: a hand-built duplicate bag is refused whole" {
+    let fields: Vec<xrpl.Field> = [slot_field(0, false), slot_field(1, false), slot_field(0, true)]
+    let bag = hand_bag(fields)
+    std.test.assert_eq("bag_validate_tx refuses the duplicate bag", xrpl.bag_validate_tx(bag), false)
+    match xrpl.bag_serialize(bag) {
+        Option.Some(_) => std.test.fail_msg("witness W1: the duplicate bag serialized"),
+        Option.None => assert true,
+    }
+}
+
+test "witness W2: three signers, six orders, one serialization" {
+    let orders: Vec<Vec<u64>> = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+    let reference = assemble(orders[0])
+    assert reference.len() > 0
+    for order in orders {
+        std.test.assert_eq("one serialization for every order", assemble(order), reference)
+    }
+}
+
+test "witness W3: the defect traces refuse on the sound model" {
+    let s0 = start_state()
+    // The no-expiry trace: two ticks close the grant path.
+    let t1 = step_to(s0, MAct.Tick)
+    let t2 = step_to(t1, MAct.Tick)
+    assert step_none(t2, MAct.Issue { id: 1, tx: 0, amt: 1 })
+    // The commit-without-success trace: a commit from an
+    // unknown outcome refuses.
+    let i1 = step_to(s0, MAct.Issue { id: 1, tx: 0, amt: 1 })
+    assert i1.status != 9
+    let r1 = step_to(i1, MAct.Reserve { id: 1, actor: 0 })
+    assert r1.status != 9
+    assert step_none(r1, MAct.Commit { id: 1 })
+    // The consumed-approval trace: a commit lands once, and
+    // the same approval never commits again.
+    let ok = step_to(r1, MAct.Resolve { id: 1, ok: true })
+    assert ok.status != 9
+    let c1 = step_to(ok, MAct.Commit { id: 1 })
+    assert c1.status != 9
+    assert step_none(c1, MAct.Commit { id: 1 })
+    assert step_none(c1, MAct.Reserve { id: 1, actor: 0 })
+}

@@ -1,0 +1,404 @@
+namespace tribunal
+
+// The mandate lifecycle model, in Blood. This file states the
+// same machine as lifecycle-models/mandate.tla and the
+// human-readable specification in lifecycle-models/
+// MANDATE-SPEC.md. Equivalence means the same permitted
+// decisions and the same state changes. Equivalence does not
+// mean identical internals.
+//
+// The model is small on purpose. One principal. One account.
+// One network. Two approval slots. An allowance of 3 units.
+// An expiry at ledger time 2. Amounts of 1 or 2. The model
+// does not know XRP serialization, cryptographic arithmetic,
+// HTTP, or any transaction type beyond two abstract digests.
+//
+// The model struct carries a defect selector. Defect 0 is the
+// sound model. Defects 1 to 7 each remove exactly one guard,
+// or add exactly one forbidden action, so the suites can prove
+// the checker catches the class each guard exists to stop.
+// The pattern is pkg/verify's own: one model, named variants,
+// and the breaks gate over the mutants.
+//
+// The recovery condition, once satisfied, stays satisfied:
+// the model treats recovery evidence as monotone, so a
+// world where the condition withdraws is a different model,
+// stated plainly here.
+
+/// The mandate allowance of the finite instance.
+pub const M_ALLOWANCE: u64 = 3
+/// The mandate expiry: the mandate is live while now < 2.
+pub const M_EXPIRY: u64 = 2
+/// The clock bound of the finite instance.
+pub const M_NOW_MAX: u64 = 2
+
+// Approval states, packed into one word per approval.
+pub const AP_UNUSED: u64 = 0
+pub const AP_ISSUED: u64 = 1
+pub const AP_RESERVED: u64 = 2
+pub const AP_CONSUMED: u64 = 3
+pub const AP_STALE: u64 = 4
+
+// Approval outcomes, packed into the same word.
+pub const OC_NONE: u64 = 0
+pub const OC_UNKNOWN: u64 = 1
+pub const OC_SUCCESS: u64 = 2
+pub const OC_FAILED: u64 = 3
+
+/// The state of the mandate machine. Every field is a
+/// scalar, so the state hashes and compares whole.
+@derive(Eq, Hash, Copy)
+pub struct MState {
+    pub status: u8,
+    pub kill: bool,
+    pub stop_pending: bool,
+    pub now: u64,
+    pub policy_ver: u64,
+    pub allowance: u64,
+    pub session: u64,
+    pub service: u8,
+    pub recoverable: bool,
+    pub bad: u8,
+    pub reserved: u64,
+    pub consumed: u64,
+    pub appr1: u64,
+    pub appr2: u64,
+}
+
+/// One step of the mandate machine.
+@derive(Eq, Ord, Hash, Copy)
+pub enum MAct {
+    Issue { id: u64, tx: u64, amt: u64 },
+    Reserve { id: u64, actor: u64 },
+    Resolve { id: u64, ok: bool },
+    Commit { id: u64 },
+    Release { id: u64 },
+    Revoke,
+    RequestStop,
+    ApplyStop,
+    Tick,
+    ChangePolicy,
+    Restart,
+    Crash,
+    Recover,
+    SetRecoverable,
+    AgentRaise,
+}
+
+/// The model, with its defect selector. Defect 0 is sound.
+/// 1 drops the expiry guard. 2 drops the allowance guard.
+/// 3 commits without a success outcome. 4 drops the
+/// revocation guard. 5 adds an agent allowance raise.
+/// 6 drops the kill-switch guard. 7 drops the principal
+/// guard.
+@derive(Copy)
+pub struct MandateModel {
+    pub defect: u8,
+}
+
+// ---------------------------------------------------------------------
+// The approval word. State in bits 0-2, transaction in bit 3,
+// amount in bits 4-6, outcome in bits 7-8, policy version in
+// bit 9, commit count in bits 10-11.
+// ---------------------------------------------------------------------
+
+pub fn ap_state(w: u64) -> u64 { w & 7 }
+pub fn ap_tx(w: u64) -> u64 { (w >> 3) & 1 }
+pub fn ap_amt(w: u64) -> u64 { (w >> 4) & 7 }
+pub fn ap_outcome(w: u64) -> u64 { (w >> 7) & 3 }
+pub fn ap_ver(w: u64) -> u64 { (w >> 9) & 1 }
+pub fn ap_commits(w: u64) -> u64 { (w >> 10) & 3 }
+
+pub fn ap_make(state: u64, tx: u64, amt: u64, outcome: u64, ver: u64, commits: u64) -> u64 {
+    state | (tx << 3) | (amt << 4) | (outcome << 7) | (ver << 9) | (commits << 10)
+}
+
+pub fn ap_word(s: MState, id: u64) -> u64 {
+    if id == 1 { s.appr1 } else { s.appr2 }
+}
+
+pub fn set_ap(s: MState, id: u64, w: u64) -> MState {
+    let n = s
+    if id == 1 { n.appr1 = w } else { n.appr2 = w }
+    n
+}
+
+// ---------------------------------------------------------------------
+// Guards. One function per grant path, consulted by both the
+// action list and the step, so the two cannot drift.
+// ---------------------------------------------------------------------
+
+/// The mandate stands live: active, not killed, not expired.
+pub fn m_live(s: MState) -> bool {
+    s.status == 0 && !s.kill && s.now < M_EXPIRY
+}
+
+/// The bad-grant code a grant would earn in this state:
+/// 1 stranger, 2 revoked, 4 killed, 3 expired, 0 clean. The
+/// sound model's guards make every nonzero code unreachable.
+/// A defect model reaches the code its guard no longer stops,
+/// and the grant records it.
+pub fn grant_bad(s: MState, actor: u64) -> u8 {
+    if actor != 0 { 1u8 }
+    else if s.status != 0 { 2u8 }
+    else if s.kill { 4u8 }
+    else if s.now >= M_EXPIRY { 3u8 }
+    else { 0u8 }
+}
+
+fn guard_issue(m: MandateModel, s: MState, id: u64) -> bool {
+    if ap_state(ap_word(s, id)) != AP_UNUSED { return false }
+    if m.defect != 4 && s.status != 0 { return false }
+    if m.defect != 6 && s.kill { return false }
+    if m.defect != 1 && s.now >= M_EXPIRY { return false }
+    true
+}
+
+fn guard_reserve(m: MandateModel, s: MState, id: u64, actor: u64) -> bool {
+    let w: u64 = ap_word(s, id)
+    if ap_state(w) != AP_ISSUED { return false }
+    if ap_ver(w) != s.policy_ver { return false }
+    if m.defect != 7 && actor != 0 { return false }
+    if m.defect != 4 && s.status != 0 { return false }
+    if m.defect != 6 && s.kill { return false }
+    if m.defect != 1 && s.now >= M_EXPIRY { return false }
+    if m.defect != 2 && s.reserved + s.consumed + ap_amt(w) > s.allowance { return false }
+    true
+}
+
+// ---------------------------------------------------------------------
+// The verify.Model implementation.
+// ---------------------------------------------------------------------
+
+impl verify.Model<MState, MAct> for MandateModel {
+    fn init(_m: Self, mut out: Vec<MState>) {
+        out.push(MState {
+            status: 0, kill: false, stop_pending: false, now: 0,
+            policy_ver: 0, allowance: M_ALLOWANCE, session: 0,
+            service: 0, recoverable: false, bad: 0,
+            reserved: 0, consumed: 0, appr1: 0, appr2: 0,
+        })
+    }
+
+    fn actions(m: Self, s: MState, mut out: Vec<MAct>) {
+        let id: u64 = 1
+        while id <= 2 {
+            let w: u64 = ap_word(s, id)
+            if guard_issue(m, s, id) {
+                let tx: u64 = 0
+                while tx <= 1 {
+                    let amt: u64 = 1
+                    while amt <= 2 {
+                        out.push(MAct.Issue { id: id, tx: tx, amt: amt })
+                        amt = amt + 1
+                    }
+                    tx = tx + 1
+                }
+            }
+            if ap_state(w) == AP_ISSUED {
+                let actor: u64 = 0
+                while actor <= 1 {
+                    if guard_reserve(m, s, id, actor) {
+                        out.push(MAct.Reserve { id: id, actor: actor })
+                    }
+                    actor = actor + 1
+                }
+            }
+            if ap_state(w) == AP_RESERVED && ap_outcome(w) == OC_UNKNOWN {
+                out.push(MAct.Resolve { id: id, ok: true })
+                out.push(MAct.Resolve { id: id, ok: false })
+            }
+            if ap_state(w) == AP_RESERVED && (m.defect == 3 || ap_outcome(w) == OC_SUCCESS) {
+                out.push(MAct.Commit { id: id })
+            }
+            if ap_state(w) == AP_RESERVED && ap_outcome(w) == OC_FAILED {
+                out.push(MAct.Release { id: id })
+            }
+            id = id + 1
+        }
+        if s.status == 0 { out.push(MAct.Revoke) }
+        if s.status == 0 && !s.kill && !s.stop_pending { out.push(MAct.RequestStop) }
+        if s.stop_pending { out.push(MAct.ApplyStop) }
+        if s.now < M_NOW_MAX { out.push(MAct.Tick) }
+        if s.policy_ver == 0 && s.reserved == 0 { out.push(MAct.ChangePolicy) }
+        out.push(MAct.Restart)
+        if s.service == 0 { out.push(MAct.Crash) }
+        if s.service == 1 && s.recoverable { out.push(MAct.Recover) }
+        if !s.recoverable { out.push(MAct.SetRecoverable) }
+        if m.defect == 5 { out.push(MAct.AgentRaise) }
+    }
+
+    fn step(m: Self, s: MState, a: MAct) -> Option<MState> {
+        match a {
+            MAct.Issue { id, tx, amt } => {
+                if !guard_issue(m, s, id) { return Option<MState>.None }
+                let n = set_ap(s, id, ap_make(AP_ISSUED, tx, amt, OC_NONE, s.policy_ver, 0))
+                let bad: u8 = grant_bad(n, 0)
+                let out = n
+                if bad != 0 { out.bad = bad }
+                Option<MState>.Some(out)
+            }
+            MAct.Reserve { id, actor } => {
+                if !guard_reserve(m, s, id, actor) { return Option<MState>.None }
+                let w: u64 = ap_word(s, id)
+                let n = set_ap(s, id, ap_make(AP_RESERVED, ap_tx(w), ap_amt(w), OC_UNKNOWN, ap_ver(w), ap_commits(w)))
+                n.reserved = n.reserved + ap_amt(w)
+                let bad: u8 = grant_bad(n, actor)
+                if bad != 0 { n.bad = bad }
+                Option<MState>.Some(n)
+            }
+            MAct.Resolve { id, ok } => {
+                let w: u64 = ap_word(s, id)
+                if ap_state(w) != AP_RESERVED || ap_outcome(w) != OC_UNKNOWN { return Option<MState>.None }
+                let oc: u64 = if ok { OC_SUCCESS } else { OC_FAILED }
+                Option<MState>.Some(set_ap(s, id, ap_make(AP_RESERVED, ap_tx(w), ap_amt(w), oc, ap_ver(w), ap_commits(w))))
+            }
+            MAct.Commit { id } => {
+                let w: u64 = ap_word(s, id)
+                if ap_state(w) != AP_RESERVED { return Option<MState>.None }
+                if m.defect != 3 && ap_outcome(w) != OC_SUCCESS { return Option<MState>.None }
+                let n = set_ap(s, id, ap_make(AP_CONSUMED, ap_tx(w), ap_amt(w), ap_outcome(w), ap_ver(w), ap_commits(w) + 1))
+                n.reserved = n.reserved - ap_amt(w)
+                n.consumed = n.consumed + ap_amt(w)
+                Option<MState>.Some(n)
+            }
+            MAct.Release { id } => {
+                let w: u64 = ap_word(s, id)
+                if ap_state(w) != AP_RESERVED || ap_outcome(w) != OC_FAILED { return Option<MState>.None }
+                let n = set_ap(s, id, ap_make(AP_ISSUED, ap_tx(w), ap_amt(w), OC_NONE, ap_ver(w), ap_commits(w)))
+                n.reserved = n.reserved - ap_amt(w)
+                Option<MState>.Some(n)
+            }
+            MAct.Revoke => {
+                if s.status != 0 { return Option<MState>.None }
+                let n = s
+                n.status = 1
+                Option<MState>.Some(n)
+            }
+            MAct.RequestStop => {
+                if s.status != 0 || s.kill || s.stop_pending { return Option<MState>.None }
+                let n = s
+                n.stop_pending = true
+                Option<MState>.Some(n)
+            }
+            MAct.ApplyStop => {
+                if !s.stop_pending { return Option<MState>.None }
+                let n = s
+                n.kill = true
+                n.stop_pending = false
+                Option<MState>.Some(n)
+            }
+            MAct.Tick => {
+                if s.now >= M_NOW_MAX { return Option<MState>.None }
+                let n = s
+                n.now = n.now + 1
+                Option<MState>.Some(n)
+            }
+            MAct.ChangePolicy => {
+                if s.policy_ver != 0 || s.reserved != 0 { return Option<MState>.None }
+                let n = s
+                n.policy_ver = 1
+                let id: u64 = 1
+                let cur = n
+                while id <= 2 {
+                    let w: u64 = ap_word(cur, id)
+                    if ap_state(w) == AP_ISSUED {
+                        cur = set_ap(cur, id, ap_make(AP_STALE, ap_tx(w), ap_amt(w), OC_NONE, ap_ver(w), ap_commits(w)))
+                    }
+                    id = id + 1
+                }
+                Option<MState>.Some(cur)
+            }
+            MAct.Restart => {
+                let n = s
+                n.session = 1 - n.session
+                Option<MState>.Some(n)
+            }
+            MAct.Crash => {
+                if s.service != 0 { return Option<MState>.None }
+                let n = s
+                n.service = 1
+                n.session = 0
+                Option<MState>.Some(n)
+            }
+            MAct.Recover => {
+                if s.service != 1 || !s.recoverable { return Option<MState>.None }
+                let n = s
+                n.service = 0
+                Option<MState>.Some(n)
+            }
+            MAct.SetRecoverable => {
+                if s.recoverable { return Option<MState>.None }
+                let n = s
+                n.recoverable = true
+                Option<MState>.Some(n)
+            }
+            MAct.AgentRaise => {
+                if m.defect != 5 { return Option<MState>.None }
+                let n = s
+                n.allowance = n.allowance + 1
+                Option<MState>.Some(n)
+            }
+        }
+    }
+
+    fn check(_m: Self, s: MState, mut broken: Vec<verify.FailureId>) {
+        if s.bad != 0 {
+            broken.push(verify.FailureId.invariant("mandate.grant_discipline", verify.FailureKind.Custom("bad-grant")))
+        }
+        if s.consumed + s.reserved > s.allowance {
+            broken.push(verify.FailureId.invariant("COV-S02", verify.FailureKind.Custom("allowance-exceeded")))
+        }
+        let res_sum: u64 = 0
+        let con_sum: u64 = 0
+        let id: u64 = 1
+        while id <= 2 {
+            let w: u64 = ap_word(s, id)
+            if ap_state(w) == AP_RESERVED { res_sum = res_sum + ap_amt(w) }
+            if ap_state(w) == AP_CONSUMED {
+                con_sum = con_sum + ap_amt(w)
+                if ap_outcome(w) != OC_SUCCESS {
+                    broken.push(verify.FailureId.invariant("COV-S07", verify.FailureKind.Custom("consume-without-success")))
+                }
+            }
+            if ap_commits(w) > 1 {
+                broken.push(verify.FailureId.invariant("COV-S04", verify.FailureKind.Custom("double-consume")))
+            }
+            if ap_state(w) == AP_RESERVED && ap_ver(w) != s.policy_ver {
+                broken.push(verify.FailureId.invariant("COV-S08", verify.FailureKind.Custom("stale-policy-reserved")))
+            }
+            id = id + 1
+        }
+        if res_sum != s.reserved || con_sum != s.consumed {
+            broken.push(verify.FailureId.invariant("COV-S07", verify.FailureKind.Custom("accounting")))
+        }
+        if s.allowance != M_ALLOWANCE {
+            broken.push(verify.FailureId.invariant("COV-S09", verify.FailureKind.Custom("allowance-moved")))
+        }
+    }
+}
+
+/// The name of one action, for witnesses and traces.
+pub fn act_name(a: MAct) -> str {
+    match a {
+        MAct.Issue { id, tx, amt } => "issue ${id} tx${tx} amt${amt}",
+        MAct.Reserve { id, actor } => if actor == 0 { "reserve ${id} by principal" } else { "reserve ${id} by stranger" },
+        MAct.Resolve { id, ok } => if ok { "resolve ${id} success" } else { "resolve ${id} failed" },
+        MAct.Commit { id } => "commit ${id}",
+        MAct.Release { id } => "release ${id}",
+        MAct.Revoke => "revoke",
+        MAct.RequestStop => "request-stop",
+        MAct.ApplyStop => "apply-stop",
+        MAct.Tick => "tick",
+        MAct.ChangePolicy => "change-policy",
+        MAct.Restart => "restart",
+        MAct.Crash => "crash",
+        MAct.Recover => "recover",
+        MAct.SetRecoverable => "set-recoverable",
+        MAct.AgentRaise => "agent-raise",
+    }
+}
+
+impl verify.Named<MAct> for MandateModel {
+    fn action_name(_m: Self, a: MAct) -> str { act_name(a) }
+}

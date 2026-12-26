@@ -1,0 +1,185 @@
+namespace tribunal
+
+// Lifecycle suites. Property 6 — a revoked, expired, or
+// consumed mandate cannot authorize execution — stands over
+// the mandate model's grant paths: issue and reserve are the
+// grants, and both stand behind the liveness guard. The
+// sound model must explore clean. Each defect model removes
+// one guard, and the breaks gate must catch each removal
+// under the invariant the guard exists to hold.
+
+pub fn has_act(acts: Vec<MAct>, a: MAct) -> bool {
+    for x in acts { if x == a { return true } }
+    false
+}
+
+pub fn verdict_of(defect: u8) -> verify.Proof<MAct> {
+    verify.spec<MandateModel, MState, MAct>(MandateModel { defect: defect })
+        .try_explore(verify.ExploreOptions { name: "mandate", deadlock: false })
+        .verdict
+}
+
+test "lifecycle P6: the sound mandate model explores clean" {
+    let proof = verdict_of(0)
+    match proof {
+        verify.Proof.Proved { stats } => {
+            match stats {
+                verify.ProofStats.Graph { states, edges, .. } => {
+                    std.test.assert_eq("states", states, 160992)
+                    std.test.assert_eq("edges", edges, 853864)
+                }
+                _ => std.test.fail_msg("lifecycle P6: stats are not graph stats"),
+            }
+        }
+        _ => std.test.fail_msg("lifecycle P6: the sound model did not prove"),
+    }
+}
+
+test "lifecycle P6 defects: every removed guard is caught" {
+    verify.breaks("m1-no-expiry", verdict_of(1), .{ op: .Some("mandate.grant_discipline") }).assert_caught()
+    verify.breaks("m2-no-allowance", verdict_of(2), .{ op: .Some("COV-S02") }).assert_caught()
+    verify.breaks("m3-commit-any-outcome", verdict_of(3), .{ op: .Some("COV-S07") }).assert_caught()
+    verify.breaks("m4-grant-while-revoked", verdict_of(4), .{ op: .Some("mandate.grant_discipline") }).assert_caught()
+    verify.breaks("m5-agent-raise", verdict_of(5), .{ op: .Some("COV-S09") }).assert_caught()
+    verify.breaks("m6-grant-while-killed", verdict_of(6), .{ op: .Some("mandate.grant_discipline") }).assert_caught()
+    verify.breaks("m7-stranger-grant", verdict_of(7), .{ op: .Some("mandate.grant_discipline") }).assert_caught()
+}
+
+// ---------------------------------------------------------------------
+// The liveness audits. Over the full explored space of the
+// sound model: a stop can be initiated from every active
+// state (COV-L01); a pending stop completes in one step
+// (COV-L02, one-step form); a reserved operation with an
+// unknown outcome can always resolve (COV-L03, one-step
+// form); a down service that stands recoverable can always
+// recover (COV-L04, one-step form). The temporal forms stand
+// checked by TLC over the TLA+ form of the same model. The
+// counts stand asserted nonzero, so an empty audit cannot
+// pass as a satisfied one.
+// ---------------------------------------------------------------------
+
+test "lifecycle audits: stop, outcome, and recovery stay reachable" {
+    let model = MandateModel { defect: 0 }
+    let explored = verify.spec<MandateModel, MState, MAct>(model)
+        .try_explore(verify.ExploreOptions { name: "mandate-audit", deadlock: false })
+    match explored.verdict {
+        verify.Proof.Proved { .. } => assert true,
+        _ => std.test.fail_msg("lifecycle audits: the sound model did not prove"),
+    }
+    let total = verify.Space.states_len(explored.space)
+    let stop_states: u64 = 0
+    let pending_states: u64 = 0
+    let unknown_states: u64 = 0
+    let down_states: u64 = 0
+    let failures: u64 = 0
+    let seen: u64 = 0
+    let i: u64 = 0
+    while i < total {
+        let s = match verify.Space.get_cloned(explored.space, i) {
+            Option.Some(v) => v,
+            Option.None => MState {
+                status: 9, kill: false, stop_pending: false, now: 0,
+                policy_ver: 0, allowance: 0, session: 0, service: 9,
+                recoverable: false, bad: 0, reserved: 0, consumed: 0,
+                appr1: 0, appr2: 0,
+            },
+        }
+        if s.status != 9 {
+            seen = seen + 1
+            let acts: Vec<MAct> = []
+            verify.Model.actions(model, s, mut acts)
+            if s.status == 0 && !s.kill && !s.stop_pending {
+                stop_states = stop_states + 1
+                if !has_act(acts, MAct.RequestStop) { failures = failures + 1 }
+            }
+            if s.stop_pending {
+                pending_states = pending_states + 1
+                if !has_act(acts, MAct.ApplyStop) { failures = failures + 1 }
+                match verify.Model.step(model, s, MAct.ApplyStop) {
+                    Option.Some(n) => { if !n.kill { failures = failures + 1 } }
+                    Option.None => failures = failures + 1,
+                }
+            }
+            let id: u64 = 1
+            while id <= 2 {
+                let w: u64 = ap_word(s, id)
+                if ap_state(w) == AP_RESERVED && ap_outcome(w) == OC_UNKNOWN {
+                    unknown_states = unknown_states + 1
+                    if !has_act(acts, MAct.Resolve { id: id, ok: true }) { failures = failures + 1 }
+                    if !has_act(acts, MAct.Resolve { id: id, ok: false }) { failures = failures + 1 }
+                }
+                id = id + 1
+            }
+            if s.service == 1 && s.recoverable {
+                down_states = down_states + 1
+                if !has_act(acts, MAct.Recover) { failures = failures + 1 }
+            }
+        }
+        i = i + 1
+    }
+    std.test.assert_eq("every explored state audited", seen, total)
+    std.test.assert_eq("audit failures", failures, 0)
+    assert stop_states > 0
+    assert pending_states > 0
+    assert unknown_states > 0
+    assert down_states > 0
+}
+
+// ---------------------------------------------------------------------
+// The directed scenario of the addendum, section 5.1, at the
+// instance's scale: an allowance of 3, two approvals of 2.
+// The first reservation stands. The second must refuse. A
+// reservation of 1 then fills the allowance exactly, and
+// nothing more reserves.
+// ---------------------------------------------------------------------
+
+pub fn start_state() -> MState {
+    let starts: Vec<MState> = []
+    verify.Model.init(MandateModel { defect: 0 }, mut starts)
+    starts[0]
+}
+
+pub fn step_to(s: MState, a: MAct) -> MState {
+    match verify.Model.step(MandateModel { defect: 0 }, s, a) {
+        Option.Some(n) => n,
+        Option.None => MState {
+            status: 9, kill: false, stop_pending: false, now: 0,
+            policy_ver: 0, allowance: 0, session: 0, service: 9,
+            recoverable: false, bad: 0, reserved: 0, consumed: 0,
+            appr1: 0, appr2: 0,
+        },
+    }
+}
+
+pub fn step_none(s: MState, a: MAct) -> bool {
+    match verify.Model.step(MandateModel { defect: 0 }, s, a) {
+        Option.Some(_) => false,
+        Option.None => true,
+    }
+}
+
+test "lifecycle scenario: two reservations of 2 against an allowance of 3" {
+    let s0 = start_state()
+    let s1 = step_to(s0, MAct.Issue { id: 1, tx: 0, amt: 2 })
+    assert s1.status != 9
+    let s2 = step_to(s1, MAct.Issue { id: 2, tx: 1, amt: 2 })
+    assert s2.status != 9
+    let s3 = step_to(s2, MAct.Reserve { id: 1, actor: 0 })
+    assert s3.status != 9
+    std.test.assert_eq("reserved after the first", s3.reserved, 2)
+    assert step_none(s3, MAct.Reserve { id: 2, actor: 0 })
+    // Expiry closes the grant path as well.
+    let e1 = step_to(s0, MAct.Tick)
+    let e2 = step_to(e1, MAct.Tick)
+    assert step_none(e2, MAct.Issue { id: 1, tx: 0, amt: 1 })
+    // Revocation closes it.
+    let r1 = step_to(s0, MAct.Revoke)
+    assert step_none(r1, MAct.Issue { id: 1, tx: 0, amt: 1 })
+    // The kill switch closes it.
+    let k1 = step_to(s0, MAct.RequestStop)
+    let k2 = step_to(k1, MAct.ApplyStop)
+    assert k2.kill
+    assert step_none(k2, MAct.Issue { id: 1, tx: 0, amt: 1 })
+    // A stranger never reserves, even on a live mandate.
+    assert step_none(s2, MAct.Reserve { id: 1, actor: 1 })
+}
