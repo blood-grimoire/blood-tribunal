@@ -1,0 +1,237 @@
+namespace tribunal
+
+// Policy property suites.
+//
+// Property 3 runs the spell's own public path — parse,
+// decode, judge, through blood_covenant.run — over a
+// 576-case transaction space, against three stricter
+// variants of one base policy: an added directive, a lowered
+// limit, and a redundant directive. The within-counts stand
+// computed from the rule semantics before the run: base 9,
+// added 6, lowered 6, redundant 9. The run must match the
+// computation, and no case within a stricter policy may
+// stand outside the base policy.
+//
+// Property 5 runs the Oath primitive over the BG-12 envelope
+// shape: every single-field mutation and every single-byte
+// flip of the canonical encoding must break the binding.
+
+// ---------------------------------------------------------------------
+// Property 3 helpers. The spell's Policy type is its own;
+// the suites hold policy text and judge through run().
+// ---------------------------------------------------------------------
+
+fn within_text(text: str, fields: Vec<xrpl.Field>) -> bool {
+    let blob = xrpl.encode_fields(fields)
+    let (_line, code) = blood_covenant.run(text, std.enc.hex_str(blob))
+    code == 0u8
+}
+
+fn count_within(text: str) -> u64 {
+    let n: u64 = 0
+    let t: u64 = 0
+    while t < 2 {
+        let a: u64 = 0
+        while a < 4 {
+            let f: u64 = 0
+            while f < 4 {
+                let d: u64 = 0
+                while d < 3 {
+                    let l: u64 = 0
+                    while l < 3 {
+                        let s: u64 = 0
+                        while s < 2 {
+                            if within_text(text, case_fields(t, a, f, d, l, s)) { n = n + 1 }
+                            s = s + 1
+                        }
+                        l = l + 1
+                    }
+                    d = d + 1
+                }
+                f = f + 1
+            }
+            a = a + 1
+        }
+        t = t + 1
+    }
+    n
+}
+
+test "policy P3: a stricter policy authorizes no more over 576 cases" {
+    let base_text = base_policy_text()
+    let added_text = "${base_text}max_fee_drops 50\n"
+    let lowered_text = "allow_type Payment\nmax_amount_drops 1000\nmax_fee_drops 100\nallow_destination r9zRhGr7b6xPekLvT6wP4qNdWMryaumZS7\nrequire_unsigned\nexpire_after_ledger 1000\n"
+    let redundant_text = "${base_text}deny_type OfferCreate\n"
+
+    // Controls: the all-good case stands within the base
+    // policy, and a malformed policy earns the error code.
+    let good = case_fields(0, 1, 1, 1, 1, 0)
+    assert within_text(base_text, good)
+    let (_l, bad_code) = blood_covenant.run("frobnicate everything\n", std.enc.hex_str(xrpl.encode_fields(good)))
+    std.test.assert_eq("malformed policy code", bad_code.to_u64(), 2)
+
+    std.test.assert_eq("within base", count_within(base_text), 9)
+    std.test.assert_eq("within added-directive", count_within(added_text), 6)
+    std.test.assert_eq("within lowered-limit", count_within(lowered_text), 6)
+    std.test.assert_eq("within redundant-directive", count_within(redundant_text), 9)
+
+    // The subset relation itself, case by case.
+    let violations: u64 = 0
+    let t: u64 = 0
+    while t < 2 {
+        let a: u64 = 0
+        while a < 4 {
+            let f: u64 = 0
+            while f < 4 {
+                let d: u64 = 0
+                while d < 3 {
+                    let l: u64 = 0
+                    while l < 3 {
+                        let s: u64 = 0
+                        while s < 2 {
+                            let fields = case_fields(t, a, f, d, l, s)
+                            if within_text(added_text, fields) && !within_text(base_text, fields) { violations = violations + 1 }
+                            if within_text(lowered_text, fields) && !within_text(base_text, fields) { violations = violations + 1 }
+                            if within_text(redundant_text, fields) && !within_text(base_text, fields) { violations = violations + 1 }
+                            s = s + 1
+                        }
+                        l = l + 1
+                    }
+                    d = d + 1
+                }
+                f = f + 1
+            }
+            a = a + 1
+        }
+        t = t + 1
+    }
+    std.test.assert_eq("subset violations", violations, 0)
+}
+
+// ---------------------------------------------------------------------
+// Property 5: the mutation battery over the envelope.
+// ---------------------------------------------------------------------
+
+test "policy P5: every single-field change breaks the binding" {
+    let e = base_envelope()
+    let original = binding_of(e)
+    // The positive control: the binding recomputes identically.
+    assert digest_eq(binding_of(e), original)
+
+    let mutations: u64 = 0
+    let m1 = base_envelope()
+    m1.version = 2
+    assert !digest_eq(binding_of(m1), original)
+    mutations = mutations + 1
+    let m2 = base_envelope()
+    m2.network_id = 0
+    assert !digest_eq(binding_of(m2), original)
+    mutations = mutations + 1
+    let m3 = base_envelope()
+    m3.account = rep(0x12u8, 20)
+    assert !digest_eq(binding_of(m3), original)
+    mutations = mutations + 1
+    let m4 = base_envelope()
+    m4.tx_digest = flip_digest_byte(m4.tx_digest, 31)
+    assert !digest_eq(binding_of(m4), original)
+    mutations = mutations + 1
+    let m5 = base_envelope()
+    m5.policy_id = "covenant-lab-policy-2"
+    assert !digest_eq(binding_of(m5), original)
+    mutations = mutations + 1
+    let m6 = base_envelope()
+    m6.policy_digest = flip_digest_byte(m6.policy_digest, 0)
+    assert !digest_eq(binding_of(m6), original)
+    mutations = mutations + 1
+    let m7 = base_envelope()
+    m7.mandate_id = "mandate-002"
+    assert !digest_eq(binding_of(m7), original)
+    mutations = mutations + 1
+    let m8 = base_envelope()
+    m8.sig_mode = 2u8
+    assert !digest_eq(binding_of(m8), original)
+    mutations = mutations + 1
+    let m9 = base_envelope()
+    m9.challenge = rep(0xc1u8, 16)
+    assert !digest_eq(binding_of(m9), original)
+    mutations = mutations + 1
+    let m10 = base_envelope()
+    m10.expiry = 1001
+    assert !digest_eq(binding_of(m10), original)
+    mutations = mutations + 1
+    let m11 = base_envelope()
+    m11.approver = "alfred"
+    assert !digest_eq(binding_of(m11), original)
+    mutations = mutations + 1
+    // The approver as the primitive's own input, envelope held
+    // constant: a different approver cannot satisfy it either.
+    assert !digest_eq(blood_oath.oath_of("mallory", encode_envelope(e)), original)
+    mutations = mutations + 1
+    std.test.assert_eq("field mutations", mutations, 12)
+}
+
+test "policy P5: every single-byte flip of the artifact breaks the binding" {
+    let e = base_envelope()
+    let original = binding_of(e)
+    let artifact = encode_envelope(e)
+    let flips: u64 = 0
+    let pos: u64 = 0
+    while pos < artifact.len() {
+        let bit: u64 = 0
+        while bit < 2 {
+            let mask: u8 = if bit == 0 { 0x01u8 } else { 0x80u8 }
+            let mutated: Vec<u8> = []
+            let i: u64 = 0
+            while i < artifact.len() {
+                mutated.push(if i == pos { artifact[i] ^ mask } else { artifact[i] })
+                i = i + 1
+            }
+            assert !digest_eq(blood_oath.oath_of(e.approver, mutated), original)
+            flips = flips + 1
+            bit = bit + 1
+        }
+        pos = pos + 1
+    }
+    std.test.assert_eq("byte flips", flips, 2 * artifact.len())
+}
+
+test "policy P5 sampled: verify.check over multi-field mutations" {
+    let proof = verify.check(name: "policy-p5-envelope", seed: 4242u64, trials: 200u64, shrink_replays: 256u64) { mut t =>
+        let e = base_envelope()
+        let original = binding_of(e)
+        let changed: bool = false
+        if t.bool() {
+            e.version = 2 + t.pick(1000)
+            changed = true
+        }
+        if t.bool() {
+            let nv = t.pick(3000000)
+            e.network_id = if nv == 1 { 0 } else { nv }
+            changed = true
+        }
+        if t.bool() {
+            let ne = t.pick(100000)
+            e.expiry = if ne == 1000 { 1001 } else { ne }
+            changed = true
+        }
+        if t.bool() {
+            e.sig_mode = (2 + t.pick(200)).to_u8()
+            changed = true
+        }
+        if t.bool() {
+            let cb = t.pick(256)
+            e.challenge = rep(if cb == 192 { 193u8 } else { cb.to_u8() }, 16)
+            changed = true
+        }
+        if !changed { e.expiry = 1001 }
+        !digest_eq(binding_of(e), original)
+    }
+    match proof {
+        verify.Proof.Sampled { accepted, rejected, masked } => {
+            std.test.assert_eq("rejected", rejected, 0)
+            std.test.assert_eq("masked", masked, 0)
+            std.test.assert_eq("accepted", accepted, 200)
+        }
+        _ => std.test.fail_msg("policy P5: proof is not Sampled"),
+    }
+}

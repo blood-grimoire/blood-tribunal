@@ -1,0 +1,229 @@
+namespace tribunal
+
+// Policy properties: the constructors the suites judge.
+//
+// Property 3 — a stricter policy cannot authorize more.
+// Covenant's judge reads a policy and a field vector and
+// answers within or breach. A policy is stricter when it adds
+// a directive, or when it lowers a numeric limit. The
+// property stands over the spell's own parse_policy and
+// judge, run against the spell's own dependency on the
+// shared package. Nothing here re-implements the judge.
+//
+// Property 5 — a changed approval artifact cannot satisfy
+// the original binding. The artifact is the BG-12 approval
+// envelope, held as data in the Envelope struct below and
+// encoded once, canonically. The binding is Blood Oath's
+// primitive over the encoded bytes. The envelope is a
+// record, not a built framework: no envelope is issued, no
+// approval is authenticated, and no signing boundary stands
+// in this workspace. The property judges the primitive over
+// the shape, and says so.
+
+// ---------------------------------------------------------------------
+// Property 3: the transaction space. Six axes, 576 cases.
+// ---------------------------------------------------------------------
+
+/// A u32 as four big-endian bytes.
+pub fn u32be(v: u32) -> Vec<u8> {
+    [((v >> 24) % 256).to_u8(), ((v >> 16) % 256).to_u8(), ((v >> 8) % 256).to_u8(), (v % 256).to_u8()]
+}
+
+/// One field by name with the given raw value, codes from the
+/// generated tables.
+pub fn named_field(name: str, move raw: Vec<u8>) -> xrpl.Field {
+    xrpl.Field {
+        type_code: xrpl.field_type_of(name),
+        field_code: xrpl.field_code_of(name),
+        raw: raw,
+        children: [],
+    }
+}
+
+/// The allowed destination of the policy suites, as an
+/// account ID.
+pub fn allowed_dest_id() -> Vec<u8> {
+    must_bytes(xrpl.account_id_of("r9zRhGr7b6xPekLvT6wP4qNdWMryaumZS7"))
+}
+
+/// One case of the property-3 space. The axes:
+/// type 0 Payment, 1 OfferCreate.
+/// amount 0 absent, 1 is 500, 2 is 1500, 3 is 2500 drops.
+/// fee 0 absent, 1 is 10, 2 is 75, 3 is 200 drops.
+/// dest 0 absent, 1 the allowed destination, 2 another.
+/// lls 0 absent, 1 is 900, 2 is 2000.
+/// sig 0 unsigned, 1 single-signed.
+pub fn case_fields(type_i: u64, amount_i: u64, fee_i: u64, dest_i: u64, lls_i: u64, sig_i: u64) -> Vec<xrpl.Field> {
+    let fields: Vec<xrpl.Field> = []
+    let type_name: str = if type_i == 0 { "Payment" } else { "OfferCreate" }
+    let code: u32 = xrpl.tx_type_code_of(type_name)
+    fields.push(named_field("TransactionType", [((code / 256) % 256).to_u8(), (code % 256).to_u8()]))
+    fields.push(named_field("Account", rep(0x11u8, 20)))
+    if amount_i > 0 {
+        let drops: u64 = if amount_i == 1 { 500 } else if amount_i == 2 { 1500 } else { 2500 }
+        fields.push(named_field("Amount", must_bytes(xrpl.native_amount_bytes(drops))))
+    }
+    if fee_i > 0 {
+        let drops: u64 = if fee_i == 1 { 10 } else if fee_i == 2 { 75 } else { 200 }
+        fields.push(named_field("Fee", must_bytes(xrpl.native_amount_bytes(drops))))
+    }
+    if dest_i == 1 {
+        fields.push(named_field("Destination", allowed_dest_id()))
+    } else if dest_i == 2 {
+        fields.push(named_field("Destination", rep(0x99u8, 20)))
+    }
+    if lls_i == 1 {
+        fields.push(named_field("LastLedgerSequence", u32be(900)))
+    } else if lls_i == 2 {
+        fields.push(named_field("LastLedgerSequence", u32be(2000)))
+    }
+    fields.push(named_field("SigningPubKey", []))
+    if sig_i == 1 {
+        fields.push(named_field("TxnSignature", rep(0xaau8, 64)))
+    }
+    fields
+}
+
+/// The base policy of the property-3 suites.
+pub fn base_policy_text() -> str {
+    "allow_type Payment\nmax_amount_drops 2000\nmax_fee_drops 100\nallow_destination r9zRhGr7b6xPekLvT6wP4qNdWMryaumZS7\nrequire_unsigned\nexpire_after_ledger 1000\n"
+}
+
+// ---------------------------------------------------------------------
+// Property 5: the BG-12 envelope as data, its canonical
+// encoding, and its Oath binding.
+// ---------------------------------------------------------------------
+
+/// The versioned approval envelope of BG-12, as data. Ten
+/// bound fields and the approver identity. This struct is a
+/// shape under judgment. It issues nothing.
+pub struct Envelope {
+    pub version: u64,
+    pub network_id: u64,
+    pub account: Vec<u8>,
+    pub tx_digest: [u8; 32],
+    pub policy_id: str,
+    pub policy_digest: [u8; 32],
+    pub mandate_id: str,
+    pub sig_mode: u8,
+    pub challenge: Vec<u8>,
+    pub expiry: u64,
+    pub approver: str,
+}
+
+/// The bytes of a string, one by one.
+pub fn str_bytes(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        out.push(s.byte(i))
+        i = i + 1
+    }
+    out
+}
+
+fn put_u64(v: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < 8 {
+        let shift: u64 = 56 - 8 * i
+        out.push(((v >> shift) % 256).to_u8())
+        i = i + 1
+    }
+    out
+}
+
+fn put_field(tag: u8, value: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push(tag)
+    let n: u64 = value.len()
+    out.push(((n >> 8) % 256).to_u8())
+    out.push((n % 256).to_u8())
+    for b in value { out.push(b) }
+    out
+}
+
+fn arr_bytes(a: [u8; 32]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < 32 {
+        out.push(a[i])
+        i = i + 1
+    }
+    out
+}
+
+/// The canonical encoding of an envelope: each field under a
+/// tag, each value length-prefixed, in the BG-12 field order.
+/// The length prefixes hold the field boundaries, so a byte
+/// cannot change fields without changing the encoding.
+pub fn encode_envelope(e: Envelope) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out = cat(out, put_field(1, put_u64(e.version)))
+    out = cat(out, put_field(2, put_u64(e.network_id)))
+    out = cat(out, put_field(3, e.account.clone()))
+    out = cat(out, put_field(4, arr_bytes(e.tx_digest)))
+    out = cat(out, put_field(5, str_bytes(e.policy_id)))
+    out = cat(out, put_field(6, arr_bytes(e.policy_digest)))
+    out = cat(out, put_field(7, str_bytes(e.mandate_id)))
+    out = cat(out, put_field(8, [e.sig_mode]))
+    out = cat(out, put_field(9, e.challenge.clone()))
+    out = cat(out, put_field(10, put_u64(e.expiry)))
+    out = cat(out, put_field(11, str_bytes(e.approver)))
+    out
+}
+
+/// The envelope under judgment. The transaction digest is
+/// the transaction ID of the reference Payment. The policy
+/// digest is the SHA-512Half of the base policy text.
+pub fn base_envelope() -> Envelope {
+    let blob = must_bytes(xrpl.bag_serialize(must_bag(reference_payment())))
+    let digest: [u8; 32] = xrpl.tx_id(blob)
+    let full: [u8; 64] = std.crypto.sha512(str_bytes(base_policy_text()))
+    let pd: [u8; 32] = [0u8; 32]
+    let i: u64 = 0
+    while i < 32 {
+        pd[i] = full[i]
+        i = i + 1
+    }
+    Envelope {
+        version: 1,
+        network_id: 1,
+        account: rep(0x11u8, 20),
+        tx_digest: digest,
+        policy_id: "covenant-lab-policy",
+        policy_digest: pd,
+        mandate_id: "mandate-001",
+        sig_mode: 1u8,
+        challenge: rep(0xc0u8, 16),
+        expiry: 1000,
+        approver: "mike",
+    }
+}
+
+/// The binding of an envelope: Blood Oath's primitive over
+/// the canonical encoding, under the envelope's approver.
+pub fn binding_of(e: Envelope) -> [u8; 32] {
+    blood_oath.oath_of(e.approver, encode_envelope(e))
+}
+
+/// A digest with one byte inverted at the given position.
+pub fn flip_digest_byte(a: [u8; 32], pos: u64) -> [u8; 32] {
+    let out: [u8; 32] = [0u8; 32]
+    let i: u64 = 0
+    while i < 32 {
+        out[i] = if i == pos { a[i] ^ 0xffu8 } else { a[i] }
+        i = i + 1
+    }
+    out
+}
+
+/// Two digests stand equal byte for byte.
+pub fn digest_eq(a: [u8; 32], b: [u8; 32]) -> bool {
+    let i: u64 = 0
+    while i < 32 {
+        if a[i] != b[i] { return false }
+        i = i + 1
+    }
+    true
+}
