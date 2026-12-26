@@ -1,0 +1,108 @@
+namespace tribunal
+
+// Prepare property suites. Property 4 carries three layers:
+// every subset of the four-signer universe in every order,
+// the combine_blobs path over per-signer blobs in every
+// order, and a sampled pass through pkg/verify over a wider
+// drawn universe.
+
+// ---------------------------------------------------------------------
+// Property 4, exhaustive layer. Every non-empty subset of
+// the four signers, in every order: 64 assemblies. Within a
+// subset, every order serializes to the subset's bytes.
+// ---------------------------------------------------------------------
+
+test "prepare P4 exhaustive: 64 subset orders assemble identically" {
+    let assemblies: u64 = 0
+    let mask: u64 = 1
+    while mask < 16 {
+        let members: Vec<u64> = []
+        let i: u64 = 0
+        while i < 4 {
+            if (mask >> i) & 1 == 1 { members.push(i) }
+            i = i + 1
+        }
+        let canonical = assemble(members)
+        assert canonical.len() > 0
+        let order = members
+        loop {
+            assert assemble(order) == canonical
+            assemblies = assemblies + 1
+            match next_perm(order) {
+                Option.Some(next) => order = next,
+                Option.None => break () ,
+            }
+        }
+        mask = mask + 1
+    }
+    assert assemblies == 64
+}
+
+// ---------------------------------------------------------------------
+// Property 4, combine layer. One blob per signer, combined
+// in every order, for the full set and for a pair. The
+// combined bytes equal the direct assembly bytes.
+// ---------------------------------------------------------------------
+
+test "prepare P4 combine: per-signer blobs combine in any order" {
+    let full: Vec<u64> = [0, 1, 2, 3]
+    let direct = assemble(full)
+    assert direct.len() > 0
+    let blobs: Vec<Vec<u8>> = []
+    for i in full {
+        let one = assemble([i])
+        assert one.len() > 0
+        blobs.push(one)
+    }
+    let order: Vec<u64> = [0, 1, 2, 3]
+    let runs: u64 = 0
+    loop {
+        let picked: Vec<Vec<u8>> = []
+        for i in order { picked.push(blobs[i].clone()) }
+        assert must_bytes(xrpl.combine_blobs(picked)) == direct
+        runs = runs + 1
+        match next_perm(order) {
+            Option.Some(next) => order = next,
+            Option.None => break () ,
+        }
+    }
+    assert runs == 24
+    let pair_direct = assemble([1, 3])
+    assert must_bytes(xrpl.combine_blobs([assemble([3]), assemble([1])])) == pair_direct
+    assert must_bytes(xrpl.combine_blobs([assemble([1]), assemble([3])])) == pair_direct
+}
+
+// ---------------------------------------------------------------------
+// Property 4, sampled layer. pkg/verify draws three distinct
+// account bytes and an attach order. The shuffled assembly
+// equals the sorted assembly. Sampled: evidence, not proof.
+// ---------------------------------------------------------------------
+
+test "prepare P4 sampled: verify.check over drawn signer sets" {
+    let proof = verify.check(name: "prepare-p4-signers", seed: 977u64, trials: 200u64, shrink_replays: 256u64) { mut t =>
+        let drawn: Vec<u64> = []
+        while drawn.len() < 3 {
+            let v: u64 = 1 + t.pick(250)
+            let seen: bool = false
+            for d in drawn { if d == v { seen = true } }
+            if !seen { drawn.push(v) }
+        }
+        let x: u64 = drawn[0]
+        let y: u64 = drawn[1]
+        let z: u64 = drawn[2]
+        let lo: u64 = if x <= y && x <= z { x } else if y <= z { y } else { z }
+        let hi: u64 = if x >= y && x >= z { x } else if y >= z { y } else { z }
+        let mid: u64 = x + y + z - lo - hi
+        let a = assemble_drawn([lo, mid, hi])
+        let b = assemble_drawn([z, x, y])
+        a.len() > 0 && a == b
+    }
+    match proof {
+        verify.Proof.Sampled { accepted, rejected, masked } => {
+            std.test.assert_eq("rejected", rejected, 0)
+            std.test.assert_eq("masked", masked, 0)
+            std.test.assert_eq("accepted", accepted, 200)
+        }
+        _ => std.test.fail_msg("prepare P4: proof is not Sampled"),
+    }
+}

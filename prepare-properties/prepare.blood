@@ -1,0 +1,84 @@
+namespace tribunal
+
+// Prepare properties: the constructors the suites judge.
+//
+// Property 4 — equivalent signer sets assemble identically.
+// The multisign assembly sorts signer entries by account ID.
+// The same set of signers, attached in any order, must
+// produce the same serialized transaction. The same set,
+// combined from per-signer blobs in any order through
+// combine_blobs, must produce the same bytes again. A signer
+// set is its members. The arrival order of the members is not
+// part of the set.
+
+/// The account ID of universe signer `i`, for i in 0 to 3.
+/// The four IDs sort in index order.
+pub fn signer_account(i: u64) -> Vec<u8> {
+    if i == 0 { rep(0x11u8, 20) }
+    else if i == 1 { rep(0x22u8, 20) }
+    else if i == 2 { rep(0x33u8, 20) }
+    else { rep(0x44u8, 20) }
+}
+
+/// The public key of universe signer `i`: an Ed25519 key,
+/// 0xED and 32 bytes of one repeated value.
+pub fn signer_pubkey(i: u64) -> Vec<u8> {
+    let fill: u8 = if i == 0 { 0x01u8 } else if i == 1 { 0x02u8 } else if i == 2 { 0x03u8 } else { 0x04u8 }
+    cat([0xedu8], rep(fill, 32))
+}
+
+/// The signature of universe signer `i`: 64 bytes of one
+/// repeated value, as an Ed25519 signature stands.
+pub fn signer_signature(i: u64) -> Vec<u8> {
+    let fill: u8 = if i == 0 { 0xa1u8 } else if i == 1 { 0xa2u8 } else if i == 2 { 0xa3u8 } else { 0xa4u8 }
+    rep(fill, 64)
+}
+
+/// One universe signer as a wrapped Signer object, in the
+/// shape bag_attach_signers accepts: the object field whose
+/// children are the signer's fields, with the object bytes as
+/// its raw value.
+pub fn signer_entry(i: u64) -> xrpl.Field {
+    let fields = must_fields(xrpl.signer_fields(signer_account(i), signer_pubkey(i), signer_signature(i)))
+    xrpl.Field { type_code: 14, field_code: 16, raw: xrpl.object_bytes(fields), children: fields }
+}
+
+/// A signer entry for an arbitrary account ID, with the
+/// Ed25519 shape throughout. The sampled suite builds its
+/// wider universe from drawn account bytes through this
+/// constructor.
+pub fn signer_entry_for(account: Vec<u8>, seed_byte: u8) -> xrpl.Field {
+    let fields = must_fields(xrpl.signer_fields(account, cat([0xedu8], rep(seed_byte, 32)), rep(0xaau8, 64)))
+    xrpl.Field { type_code: 14, field_code: 16, raw: xrpl.object_bytes(fields), children: fields }
+}
+
+/// The unsigned base bag of the prepare suites: the menu
+/// Payment without LastLedgerSequence, SigningPubKey empty.
+pub fn prepare_base() -> xrpl.TxBag {
+    must_bag(build_payment([0, 1, 2, 3, 4, 5]))
+}
+
+/// Attaches the given universe signers, in the given order,
+/// to the base bag and serializes. A refusal at any step
+/// returns an empty vector, and the suites treat an empty
+/// serialization as a failure, never as a match.
+pub fn assemble(order: Vec<u64>) -> Vec<u8> {
+    let entries: Vec<xrpl.Field> = []
+    for i in order { entries.push(signer_entry(i)) }
+    match xrpl.bag_attach_signers(prepare_base(), entries) {
+        Option.Some(bag) => must_bytes(xrpl.bag_serialize(bag)),
+        Option.None => [],
+    }
+}
+
+/// Attaches signers whose account IDs are twenty copies of
+/// each given byte, in the given order, and serializes. The
+/// sampled suite's drawn universe assembles through here.
+pub fn assemble_drawn(order: Vec<u64>) -> Vec<u8> {
+    let entries: Vec<xrpl.Field> = []
+    for v in order { entries.push(signer_entry_for(rep(v.to_u8(), 20), v.to_u8())) }
+    match xrpl.bag_attach_signers(prepare_base(), entries) {
+        Option.Some(bag) => must_bytes(xrpl.bag_serialize(bag)),
+        Option.None => [],
+    }
+}
