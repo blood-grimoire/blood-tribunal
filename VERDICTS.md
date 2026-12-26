@@ -78,3 +78,45 @@ The mapping document is the authority for the detail.
 - No verdict here authorizes a spell, a signer, or a transaction.
 - Sampled layers are evidence. They support the exhaustive verdicts. They do not extend them.
 - The differential experiment between the reference TLC and sTLA+ stands reported in the tribunal record in the book, with its own result or its own wall.
+
+## Emission-template properties (HC-10, added 2026-12-26)
+
+The Hookcraft emission template stands as data in `emission-properties/`: the 238-byte Payment template the five emitting Hooks (transfusion, bloodbank, valve, toll, vigil) build and patch before `emit`, modeled as the donor bytes generated from the structured spec (`template-spec.json` beside each Hook's source; five-stage verification in the book at `hookcraft/cookbook/template-verification.md`).
+
+The stated space for T1 to T4: every permitted substitution field (6 fields: FirstLedgerSequence, LastLedgerSequence, Amount, Fee, Account, Destination) crossed with four corpus values per field standing at the edges of each value shape (24 single substitutions), each checked byte by byte over all 238 positions, plus the fully substituted template applying all six in sequence. T5 adds the donor: 26 decodes.
+
+### T1 — every permitted substitution stays within its assigned field's byte range
+
+**Verdict: Proved** over the stated space.
+
+- 24 of 24 substitutions: bytes outside the field's value range unchanged at every position; bytes inside equal the substituted value exactly.
+
+### T2 — substitution cannot change the transaction type
+
+**Verdict: Proved** over the stated space.
+
+- Bytes 0..3 (header 0x12, value 0x0000 = Payment) unchanged in 24 of 24 substitutions and in the fully substituted template.
+
+### T3 — immutable fields cannot change under any permitted substitution
+
+**Verdict: Proved** over the stated space.
+
+- 174 immutable positions (field headers, TransactionType, Flags, Sequence, SigningPubKey, and the host-written EmitDetails tail) byte-equal to the donor in 24 of 24 substitutions and in the fully substituted template.
+
+### T4 — serialized lengths stay canonical after substitution
+
+**Verdict: Proved** over the stated space.
+
+- Total length 238 and every field header at its spec offset in 24 of 24 substitutions and in the fully substituted template.
+
+### T5 — every generated template decodes to its intended field set
+
+**Verdict: Proved** over the stated space.
+
+- 26 of 26 decodes: the canonical field region (bytes 0..122) decodes under blood-xrpl's Xahau profile to exactly ten fields, TransactionType Payment, a 20-byte Destination, and a re-encode that returns the region bytes exactly.
+- The EmitDetails tail (bytes 122..238) does not decode as a field: it is a counting-pattern placeholder the host overwrites through `etxn_details`. T5 judges the field region. The validated emitted transaction, tail included, stands judged by stage 5 of the book's template verification, not here.
+
+### Toolchain state for this section
+
+- `blood check` passes for the whole package, this section included.
+- `blood test` passes 23 of 23 across the six sections (18 standing, 5 new).

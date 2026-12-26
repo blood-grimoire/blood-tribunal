@@ -1,0 +1,180 @@
+namespace tribunal
+
+// Emission-template property suites (HC-10, Tribunal extension).
+//
+// The stated space for T1 to T4: every permitted substitution
+// field of the spec (6 fields) crossed with its four corpus
+// values (24 single substitutions), checked byte by byte over
+// all 238 positions, plus the one fully substituted template
+// that applies all six fields in sequence. T5 decodes the
+// canonical field region of the donor, of each of the 24
+// single-substitution templates, and of the fully substituted
+// template: 26 decodes.
+//
+// The verdicts over this space stand in VERDICTS.md with their
+// kind. The space is finite and fully enumerated, so a pass
+// here is a proof over the stated space, not a sample. The
+// corpus values stand at the edges of each value shape; the
+// substitution operation itself is range-bounded by
+// construction in tmpl_apply, and the suites check that
+// construction against the spec's ranges.
+
+// ---------------------------------------------------------------------
+// T1 - every permitted substitution stays within its assigned
+// field's byte range: bytes outside the range never change,
+// bytes inside the range equal the substituted value exactly.
+// ---------------------------------------------------------------------
+
+test "emission T1: 24 substitutions stay within their field ranges" {
+    let donor = tmpl_donor()
+    assert donor.len() == 238
+    let cases: u64 = 0
+    let i: u64 = 0
+    while i < tmpl_field_count() {
+        if tmpl_kind(i) == 1 {
+            let v: u64 = 0
+            while v < 4 {
+                let value = tmpl_value(i, v)
+                assert value.len() == tmpl_vlen(i)
+                let out = tmpl_apply(donor, tmpl_voff(i), value)
+                assert out.len() == 238
+                assert tmpl_eq_outside(out, donor, tmpl_voff(i), tmpl_vlen(i))
+                assert tmpl_eq_inside(out, tmpl_voff(i), value)
+                cases = cases + 1
+                v = v + 1
+            }
+        }
+        i = i + 1
+    }
+    assert cases == 24
+}
+
+// ---------------------------------------------------------------------
+// T2 - substitution cannot change the transaction type: bytes
+// 0..3 (header 0x12, value 0x0000 = Payment) stand unchanged
+// under every substitution, and under all six in sequence.
+// ---------------------------------------------------------------------
+
+test "emission T2: transaction type survives every substitution" {
+    let donor = tmpl_donor()
+    assert donor[0] == 18 && donor[1] == 0 && donor[2] == 0
+    let cases: u64 = 0
+    let cur = donor.clone()
+    let i: u64 = 0
+    while i < tmpl_field_count() {
+        if tmpl_kind(i) == 1 {
+            let v: u64 = 0
+            while v < 4 {
+                let out = tmpl_apply(donor, tmpl_voff(i), tmpl_value(i, v))
+                assert out[0] == 18 && out[1] == 0 && out[2] == 0
+                cases = cases + 1
+                v = v + 1
+            }
+            cur = tmpl_apply(cur, tmpl_voff(i), tmpl_value(i, 2))
+            assert cur[0] == 18 && cur[1] == 0 && cur[2] == 0
+        }
+        i = i + 1
+    }
+    assert cases == 24
+}
+
+// ---------------------------------------------------------------------
+// T3 - immutable fields cannot change under any permitted
+// substitution: every byte position outside all substitution
+// value ranges (field headers, TransactionType, Flags,
+// Sequence, SigningPubKey, and the host-written tail) equals
+// the donor after every substitution and after all six.
+// ---------------------------------------------------------------------
+
+test "emission T3: immutable positions never change" {
+    let donor = tmpl_donor()
+    let immutable_positions: u64 = 0
+    let p: u64 = 0
+    while p < 238 {
+        if tmpl_is_immutable_pos(p) { immutable_positions = immutable_positions + 1 }
+        p = p + 1
+    }
+    // 238 total - (4+4+8+8+20+20) substitution value bytes.
+    assert immutable_positions == 174
+    let cases: u64 = 0
+    let cur = donor.clone()
+    let i: u64 = 0
+    while i < tmpl_field_count() {
+        if tmpl_kind(i) == 1 {
+            let v: u64 = 0
+            while v < 4 {
+                assert tmpl_immutable_intact(tmpl_apply(donor, tmpl_voff(i), tmpl_value(i, v)), donor)
+                cases = cases + 1
+                v = v + 1
+            }
+            cur = tmpl_apply(cur, tmpl_voff(i), tmpl_value(i, 3))
+        }
+        i = i + 1
+    }
+    assert tmpl_immutable_intact(cur, donor)
+    assert cases == 24
+}
+
+// ---------------------------------------------------------------------
+// T4 - serialized lengths stay canonical after substitution:
+// the total length stays 238 and every field header byte
+// stands at its spec offset after every substitution and
+// after all six in sequence.
+// ---------------------------------------------------------------------
+
+test "emission T4: length and field headers stay canonical" {
+    let donor = tmpl_donor()
+    // One header byte per field at its spec boundary:
+    // offsets 0, 3, 8, 25, 34 and the two-byte headers at
+    // 13, 19, 43, 78, 100. tmpl_headers_hold checks them.
+    assert tmpl_headers_hold(donor)
+    let cases: u64 = 0
+    let cur = donor.clone()
+    let i: u64 = 0
+    while i < tmpl_field_count() {
+        if tmpl_kind(i) == 1 {
+            let v: u64 = 0
+            while v < 4 {
+                assert tmpl_headers_hold(tmpl_apply(donor, tmpl_voff(i), tmpl_value(i, v)))
+                cases = cases + 1
+                v = v + 1
+            }
+            cur = tmpl_apply(cur, tmpl_voff(i), tmpl_value(i, 1))
+        }
+        i = i + 1
+    }
+    assert tmpl_headers_hold(cur)
+    assert cases == 24
+}
+
+// ---------------------------------------------------------------------
+// T5 - every generated template decodes to its intended field
+// set: the canonical field region (bytes 0..122) of the donor,
+// of each single-substitution template, and of the fully
+// substituted template decodes under the Xahau profile of
+// blood-xrpl to exactly ten fields, TransactionType is
+// Payment, Destination stands present with a 20-byte value,
+// and the decode re-encodes to the same bytes (canonical).
+// ---------------------------------------------------------------------
+
+test "emission T5: 26 generated templates decode to the intended field set" {
+    let donor = tmpl_donor()
+    assert tmpl_decodes(donor)
+    let cases: u64 = 0
+    let cur = donor.clone()
+    let i: u64 = 0
+    while i < tmpl_field_count() {
+        if tmpl_kind(i) == 1 {
+            let v: u64 = 0
+            while v < 4 {
+                assert tmpl_decodes(tmpl_apply(donor, tmpl_voff(i), tmpl_value(i, v)))
+                cases = cases + 1
+                v = v + 1
+            }
+            cur = tmpl_apply(cur, tmpl_voff(i), tmpl_value(i, 2))
+        }
+        i = i + 1
+    }
+    assert tmpl_decodes(cur)
+    assert cases == 24
+}
