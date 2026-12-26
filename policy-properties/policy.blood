@@ -161,13 +161,13 @@ pub fn encode_envelope(e: Envelope) -> Vec<u8> {
     let out: Vec<u8> = []
     out = cat(out, put_field(1, put_u64(e.version)))
     out = cat(out, put_field(2, put_u64(e.network_id)))
-    out = cat(out, put_field(3, e.account.clone()))
+    out = cat(out, put_field(3, e.account))
     out = cat(out, put_field(4, arr_bytes(e.tx_digest)))
     out = cat(out, put_field(5, str_bytes(e.policy_id)))
     out = cat(out, put_field(6, arr_bytes(e.policy_digest)))
     out = cat(out, put_field(7, str_bytes(e.mandate_id)))
     out = cat(out, put_field(8, [e.sig_mode]))
-    out = cat(out, put_field(9, e.challenge.clone()))
+    out = cat(out, put_field(9, e.challenge))
     out = cat(out, put_field(10, put_u64(e.expiry)))
     out = cat(out, put_field(11, str_bytes(e.approver)))
     out
