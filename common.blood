@@ -1,0 +1,138 @@
+namespace tribunal
+
+// Shared builders for the Tribunal's property suites. Every
+// builder here is deterministic. No randomness stands in this
+// file: the sampled suites draw from the pkg/verify tape, and
+// the exhaustive suites enumerate.
+
+// ---------------------------------------------------------------------
+// Unwraps, in the shape the package's own suites use. An empty
+// result downstream fails an equality instead of passing silently.
+// ---------------------------------------------------------------------
+
+pub fn must_bag(move o: Option<xrpl.TxBag>) -> xrpl.TxBag {
+    match o {
+        Option.Some(b) => b,
+        Option.None => xrpl.TxBag { profile: xrpl.Profile.XRPL, fields: [] },
+    }
+}
+
+pub fn must_bytes(move o: Option<Vec<u8>>) -> Vec<u8> {
+    match o {
+        Option.Some(b) => b,
+        Option.None => [],
+    }
+}
+
+pub fn must_fields(move o: Option<Vec<xrpl.Field>>) -> Vec<xrpl.Field> {
+    match o {
+        Option.Some(f) => f,
+        Option.None => [],
+    }
+}
+
+/// `n` copies of one byte.
+pub fn rep(v: u8, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < n {
+        out.push(v)
+        i = i + 1
+    }
+    out
+}
+
+/// Two byte strings joined.
+pub fn cat(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for x in a { out.push(x) }
+    for y in b { out.push(y) }
+    out
+}
+
+// ---------------------------------------------------------------------
+// The field menu. One Payment, seven addable fields. The menu
+// order is the canonical build order of the reference bag.
+// ---------------------------------------------------------------------
+
+pub fn menu_count() -> u64 { 7 }
+
+pub fn menu_name(idx: u64) -> str {
+    if idx == 0 { "Account" }
+    else if idx == 1 { "Destination" }
+    else if idx == 2 { "Amount" }
+    else if idx == 3 { "Fee" }
+    else if idx == 4 { "Sequence" }
+    else if idx == 5 { "SigningPubKey" }
+    else { "LastLedgerSequence" }
+}
+
+/// Adds menu field `idx` to the bag through the package's own
+/// typed adders. A refusal returns None.
+pub fn add_menu_field(bag: xrpl.TxBag, idx: u64) -> Option<xrpl.TxBag> {
+    if idx == 0 {
+        xrpl.bag_account_addr(bag, "Account", "rGMTQpyhaDwWTqmw4dcYHj5NPJhtWNhtRW")
+    } else if idx == 1 {
+        xrpl.bag_account_addr(bag, "Destination", "r9zRhGr7b6xPekLvT6wP4qNdWMryaumZS7")
+    } else if idx == 2 {
+        xrpl.bag_amount_drops(bag, "Amount", 1000000)
+    } else if idx == 3 {
+        xrpl.bag_amount_drops(bag, "Fee", 10)
+    } else if idx == 4 {
+        xrpl.bag_u32(bag, "Sequence", 7)
+    } else if idx == 5 {
+        xrpl.bag_blob(bag, "SigningPubKey", [])
+    } else {
+        xrpl.bag_u32(bag, "LastLedgerSequence", 1000)
+    }
+}
+
+/// Builds the menu Payment by adding fields in the given order.
+/// The order lists menu indices. TransactionType enters first,
+/// through bag_new, as the package requires.
+pub fn build_payment(order: Vec<u64>) -> Option<xrpl.TxBag> {
+    let bag = match xrpl.bag_new("Payment") {
+        Option.Some(b) => b,
+        Option.None => return Option<xrpl.TxBag>.None,
+    }
+    let cur = bag
+    for idx in order {
+        match add_menu_field(cur, idx) {
+            Option.Some(next) => cur = next,
+            Option.None => return Option<xrpl.TxBag>.None,
+        }
+    }
+    Option<xrpl.TxBag>.Some(cur)
+}
+
+/// The reference bag: every menu field, in menu order.
+pub fn reference_payment() -> Option<xrpl.TxBag> {
+    build_payment([0, 1, 2, 3, 4, 5, 6])
+}
+
+/// The next lexicographic permutation of a vector of distinct
+/// indices, or None when the given order is the last one. The
+/// rebuild names every position, so no in-place swap is needed.
+pub fn next_perm(p: Vec<u64>) -> Option<Vec<u64>> {
+    let n: u64 = p.len()
+    if n < 2 { return Option<Vec<u64>>.None }
+    let i: u64 = n - 2
+    while i > 0 && p[i] >= p[i + 1] { i = i - 1 }
+    if p[i] >= p[i + 1] { return Option<Vec<u64>>.None }
+    let j: u64 = n - 1
+    while p[j] <= p[i] { j = j - 1 }
+    let out: Vec<u64> = []
+    let k: u64 = 0
+    while k < n {
+        if k <= i {
+            out.push(if k == i { p[j] } else { p[k] })
+        } else {
+            // The suffix after the pivot, reversed. The element
+            // that stood at the partner index is the pivot value.
+            let src: u64 = n - 1 - (k - i - 1)
+            out.push(if src == j { p[i] } else { p[src] })
+        }
+        k = k + 1
+    }
+    Option<Vec<u64>>.Some(out)
+}

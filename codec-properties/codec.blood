@@ -1,0 +1,93 @@
+namespace tribunal
+
+// Codec properties: the constructors the suites judge.
+//
+// Property 1 — field insertion order does not change
+// canonical bytes. The bag holds fields in insertion order.
+// Serialization imposes the canonical order. The property
+// stands over the shared package's bag, serializer, and
+// signing payload.
+//
+// Property 2 — a duplicate field cannot produce a valid bag.
+// The adders refuse a duplicate at insertion. A hand-built
+// bag that carries a duplicate anyway must refuse at
+// validation and must never serialize. The raw encoder alone
+// is not the gate: the property stands over the bag, its two
+// validation stages, and its serializer.
+
+// ---------------------------------------------------------------------
+// Field constructors. Eight slots: slot 0 is TransactionType,
+// slots 1 to 7 are the menu fields of common.blood in menu
+// order. Codes come from the package's generated tables, never
+// from literals in this workspace.
+// ---------------------------------------------------------------------
+
+/// The canonical raw value of one slot.
+pub fn slot_raw(slot: u64) -> Vec<u8> {
+    if slot == 0 {
+        let code: u32 = xrpl.tx_type_code_of("Payment")
+        [((code / 256) % 256).to_u8(), (code % 256).to_u8()]
+    } else if slot == 1 {
+        rep(0x11u8, 20)
+    } else if slot == 2 {
+        rep(0x22u8, 20)
+    } else if slot == 3 {
+        must_bytes(xrpl.native_amount_bytes(1000000))
+    } else if slot == 4 {
+        must_bytes(xrpl.native_amount_bytes(10))
+    } else if slot == 5 {
+        [0u8, 0u8, 0u8, 7u8]
+    } else if slot == 6 {
+        []
+    } else {
+        [0u8, 0u8, 3u8, 232u8]
+    }
+}
+
+/// A second, different raw value for one slot. The duplicate
+/// cases pair a slot with its variant, so a refusal is about
+/// duplication and not about the second value standing invalid.
+pub fn slot_raw_variant(slot: u64) -> Vec<u8> {
+    if slot == 0 {
+        let code: u32 = xrpl.tx_type_code_of("AccountSet")
+        [((code / 256) % 256).to_u8(), (code % 256).to_u8()]
+    } else if slot == 1 {
+        rep(0x33u8, 20)
+    } else if slot == 2 {
+        rep(0x44u8, 20)
+    } else if slot == 3 {
+        must_bytes(xrpl.native_amount_bytes(2000000))
+    } else if slot == 4 {
+        must_bytes(xrpl.native_amount_bytes(12))
+    } else if slot == 5 {
+        [0u8, 0u8, 0u8, 9u8]
+    } else if slot == 6 {
+        [1u8, 2u8, 3u8]
+    } else {
+        [0u8, 0u8, 7u8, 208u8]
+    }
+}
+
+/// The field name of one slot.
+pub fn slot_name(slot: u64) -> str {
+    if slot == 0 { "TransactionType" } else { menu_name(slot - 1) }
+}
+
+/// One slot as a field, built from the generated tables.
+pub fn slot_field(slot: u64, variant: bool) -> xrpl.Field {
+    let name: str = slot_name(slot)
+    xrpl.Field {
+        type_code: xrpl.field_type_of(name),
+        field_code: xrpl.field_code_of(name),
+        raw: if variant { slot_raw_variant(slot) } else { slot_raw(slot) },
+        children: [],
+    }
+}
+
+/// A hand-built bag over the XRPL profile from raw fields.
+/// This construction bypasses the adders on purpose: property
+/// 2 judges what validation does with what the adders would
+/// never have admitted.
+pub fn hand_bag(move fields: Vec<xrpl.Field>) -> xrpl.TxBag {
+    xrpl.TxBag { profile: xrpl.Profile.XRPL, fields: fields }
+}

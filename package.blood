@@ -1,0 +1,24 @@
+/// EARLY PRE-ALPHA and UNAUDITED. Do not use in production.
+///
+/// `tribunal`: the Blood Tribunal, the court's verification
+/// workspace. It judges the production packages; no production
+/// package depends on it. The verdict vocabulary is pkg/verify's:
+/// Proved, Bounded, Sampled, Violated, Unknown. A sampled result
+/// is evidence, never a proof, and every report from this
+/// workspace labels its verdict kind.
+///
+/// LAB-GRADE ONLY. This workspace holds no keys, signs nothing,
+/// and submits nothing. Testnet-shaped data only.
+Package {
+    name: "tribunal"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    test_caps: [.Clock, .Env, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "xrpl", source: .Path { path: "../blood-xrpl" }, caps: [] }
+        Dep { name: "blood-covenant", source: .Path { path: "../blood-covenant" }, caps: [] }
+        Dep { name: "blood-oath", source: .Path { path: "../blood-oath" }, caps: [] }
+        Dep { name: "verify", source: .Blood, caps: [] }
+    ]
+}

@@ -1,0 +1,162 @@
+namespace tribunal
+
+// Codec property suites. Property 1 carries two layers: an
+// exhaustive pass over every insertion order of the seven
+// menu fields, and a sampled pass through pkg/verify over
+// random subsets in random orders. Property 2 carries two
+// layers: the adder refusal for every held field, and the
+// direct-construction battery over hand-built duplicate bags.
+
+// ---------------------------------------------------------------------
+// Property 1, exhaustive layer. 7 fields, 5040 orders. Every
+// order builds, every build serializes, and every serialized
+// form equals the reference bytes. The signing payload and
+// the raw canonical encoding agree the same way.
+// ---------------------------------------------------------------------
+
+test "codec P1 exhaustive: all 5040 insertion orders give the reference bytes" {
+    let reference = must_bag(reference_payment())
+    let ref_bytes = must_bytes(xrpl.bag_serialize(reference))
+    assert ref_bytes.len() > 0
+    let ref_encode = xrpl.encode_fields(reference.fields)
+    assert ref_encode == ref_bytes
+    let ref_payload = must_bytes(xrpl.bag_signing_payload(reference))
+    assert ref_payload.len() > 0
+    let order: Vec<u64> = [0, 1, 2, 3, 4, 5, 6]
+    let count: u64 = 0
+    loop {
+        let bag = must_bag(build_payment(order))
+        assert must_bytes(xrpl.bag_serialize(bag)) == ref_bytes
+        assert xrpl.encode_fields(bag.fields) == ref_encode
+        assert must_bytes(xrpl.bag_signing_payload(bag)) == ref_payload
+        count = count + 1
+        match next_perm(order) {
+            Option.Some(next) => order = next,
+            Option.None => break () ,
+        }
+    }
+    assert count == 5040
+}
+
+// ---------------------------------------------------------------------
+// Property 1, sampled layer. pkg/verify draws an order for
+// the stage-2-complete field set (the six required fields,
+// plus LastLedgerSequence on a coin flip) and builds in drawn
+// order and in reverse order. The two serializations must
+// agree byte for byte. The verdict kind is Sampled: evidence,
+// never a proof.
+// ---------------------------------------------------------------------
+
+test "codec P1 sampled: verify.check over random orders of the complete set" {
+    let proof = verify.check(name: "codec-p1-order", seed: 20261225u64, trials: 300u64, shrink_replays: 256u64) { mut t =>
+        let avail: Vec<u64> = [0, 1, 2, 3, 4, 5]
+        if t.bool() { avail.push(6) }
+        let size: u64 = avail.len()
+        let order: Vec<u64> = []
+        let drawn: u64 = 0
+        while drawn < size {
+            let pos: u64 = t.pick(avail.len())
+            order.push(avail[pos])
+            let rest: Vec<u64> = []
+            let i: u64 = 0
+            while i < avail.len() {
+                if i != pos { rest.push(avail[i]) }
+                i = i + 1
+            }
+            avail = rest
+            drawn = drawn + 1
+        }
+        let reversed: Vec<u64> = []
+        let k: u64 = order.len()
+        while k > 0 {
+            k = k - 1
+            reversed.push(order[k])
+        }
+        let a = build_payment(order)
+        let b = build_payment(reversed)
+        match (a, b) {
+            (Option.Some(bag_a), Option.Some(bag_b)) => {
+                let sa = xrpl.bag_serialize(bag_a)
+                let sb = xrpl.bag_serialize(bag_b)
+                match (sa, sb) {
+                    (Option.Some(bytes_a), Option.Some(bytes_b)) => bytes_a == bytes_b,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+    match proof {
+        verify.Proof.Sampled { accepted, rejected, masked } => {
+            std.test.assert_eq("rejected", rejected, 0)
+            std.test.assert_eq("masked", masked, 0)
+            std.test.assert_eq("accepted", accepted, 300)
+        }
+        _ => std.test.fail_msg("codec P1: proof is not Sampled"),
+    }
+}
+
+// ---------------------------------------------------------------------
+// Property 2, adder layer. A second add of any field the bag
+// already holds refuses: through the typed adder, and through
+// the raw adder with the held value.
+// ---------------------------------------------------------------------
+
+test "codec P2 adders: a duplicate add refuses for every menu field" {
+    let base = must_bag(reference_payment())
+    let idx: u64 = 0
+    while idx < menu_count() {
+        match add_menu_field(base, idx) {
+            Option.Some(_) => assert false,
+            Option.None => assert true,
+        }
+        let name: str = menu_name(idx)
+        let held = must_bytes(xrpl.bag_get(base, name))
+        match xrpl.bag_add(base, name, held) {
+            Option.Some(_) => assert false,
+            Option.None => assert true,
+        }
+        idx = idx + 1
+    }
+    match xrpl.bag_add(base, "TransactionType", slot_raw(0)) {
+        Option.Some(_) => assert false,
+        Option.None => assert true,
+    }
+}
+
+// ---------------------------------------------------------------------
+// Property 2, direct layer. A hand-built bag that carries one
+// field twice never validates as a transaction and never
+// serializes. 8 slots for the duplicate, 7 companions, two
+// positions for the second copy: 112 cases.
+// ---------------------------------------------------------------------
+
+test "codec P2 direct: a hand-built duplicate bag never serializes" {
+    let cases: u64 = 0
+    let dup: u64 = 0
+    while dup < 8 {
+        let other: u64 = 0
+        while other < 8 {
+            if other != dup {
+                let first: Vec<xrpl.Field> = [slot_field(dup, false), slot_field(other, false), slot_field(dup, true)]
+                let bag1 = hand_bag(first)
+                assert xrpl.bag_validate_tx(bag1) == false
+                match xrpl.bag_serialize(bag1) {
+                    Option.Some(_) => assert false,
+                    Option.None => assert true,
+                }
+                let second: Vec<xrpl.Field> = [slot_field(other, false), slot_field(dup, false), slot_field(dup, true)]
+                let bag2 = hand_bag(second)
+                assert xrpl.bag_validate_tx(bag2) == false
+                match xrpl.bag_serialize(bag2) {
+                    Option.Some(_) => assert false,
+                    Option.None => assert true,
+                }
+                cases = cases + 2
+            }
+            other = other + 1
+        }
+        dup = dup + 1
+    }
+    assert cases == 112
+}
