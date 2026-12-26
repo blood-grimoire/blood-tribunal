@@ -237,7 +237,7 @@ Spec == Init /\ [][Next]_vars
              /\ WF_vars(ApplyStop)
              /\ WF_vars(Recover)
              /\ \A i \in Ids : WF_vars(Resolve(i, TRUE))
-             /\ \A i \in Ids : WF_vars(Resolve(i, FALSE))
+                                  /\ WF_vars(Resolve(i, FALSE))
 
 (***************************************************************************)
 (* Safety invariants. The COV mapping stands in COV-MAPPING.md.            *)
