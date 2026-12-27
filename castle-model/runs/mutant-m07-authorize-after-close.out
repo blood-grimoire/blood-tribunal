@@ -1,0 +1,149 @@
+TLC2 Version 2026.12.24.201134 (rev: cc8aa01)
+Running breadth-first search Model-Checking with fp 74 and seed 8505378026456824015 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory [pid: 20963] (Linux 7.0.0-58-generic amd64, Eclipse Adoptium 21.0.13.1 64bit, MSBDiskFPSet, DiskStateQueue).
+Parsing file /home/hatch/workspace/grimoire-chapters/blood-tribunal/castle-model/mutants/m07-authorize-after-close/CASTLE.tla
+Parsing file /tmp/tlc-2774534511652750996/Integers.tla (jar:file:/home/hatch/workspace/blood-deep-dive/tribunal-experiment/tla2tools.jar!/tla2sany/StandardModules/Integers.tla)
+Parsing file /tmp/tlc-2774534511652750996/FiniteSets.tla (jar:file:/home/hatch/workspace/blood-deep-dive/tribunal-experiment/tla2tools.jar!/tla2sany/StandardModules/FiniteSets.tla)
+Parsing file /tmp/tlc-2774534511652750996/TLC.tla (jar:file:/home/hatch/workspace/blood-deep-dive/tribunal-experiment/tla2tools.jar!/tla2sany/StandardModules/TLC.tla)
+Parsing file /tmp/tlc-2774534511652750996/_TLCTrace.tla (jar:file:/home/hatch/workspace/blood-deep-dive/tribunal-experiment/tla2tools.jar!/tla2sany/StandardModules/_TLCTrace.tla)
+Parsing file /tmp/tlc-2774534511652750996/Naturals.tla (jar:file:/home/hatch/workspace/blood-deep-dive/tribunal-experiment/tla2tools.jar!/tla2sany/StandardModules/Naturals.tla)
+Parsing file /tmp/tlc-2774534511652750996/Sequences.tla (jar:file:/home/hatch/workspace/blood-deep-dive/tribunal-experiment/tla2tools.jar!/tla2sany/StandardModules/Sequences.tla)
+Parsing file /tmp/tlc-2774534511652750996/TLCExt.tla (jar:file:/home/hatch/workspace/blood-deep-dive/tribunal-experiment/tla2tools.jar!/tla2sany/StandardModules/TLCExt.tla)
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module TLCExt
+Semantic processing of module _TLCTrace
+Semantic processing of module CASTLE
+Linting of module TLCExt
+Linting of module _TLCTrace
+Linting of module CASTLE
+Starting... (2026-12-27 04:07:01)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-27 04:07:02.
+Error: Invariant CSTP07 is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ phase = "open"
+/\ inbounds = (N1 :> [amt |-> 0, state |-> "none"] @@ N2 :> [amt |-> 0, state |-> "none"])
+/\ bal = 2
+/\ refs = ( R1 :> [amt |-> 0, state |-> "none", inbound |-> 0] @@
+  R2 :> [amt |-> 0, state |-> "none", inbound |-> 0] )
+/\ breachLatched = FALSE
+/\ liabAtClose = 0
+/\ emis = ( E1 :> [dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0, claim |-> 0] @@
+  E2 :> [dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0, claim |-> 0] )
+/\ govVer = 0
+/\ claims = ( K1 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] @@
+  K2 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] @@
+  K3 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] @@
+  K4 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] )
+/\ gap = FALSE
+/\ wall = "open"
+/\ seasonAuth = 0
+/\ badEvidence = FALSE
+/\ refundLiab = 0
+/\ reservedAcct = (CA :> 0 @@ CB :> 0)
+/\ evidence = 0
+/\ badGov = FALSE
+/\ reserve = 0
+/\ badLate = FALSE
+
+State 2: <SubmitClaim(K1,CA) line 118, col 5 to line 126, col 46 of module CASTLE>
+/\ phase = "open"
+/\ inbounds = (N1 :> [amt |-> 0, state |-> "none"] @@ N2 :> [amt |-> 0, state |-> "none"])
+/\ bal = 2
+/\ refs = ( R1 :> [amt |-> 0, state |-> "none", inbound |-> 0] @@
+  R2 :> [amt |-> 0, state |-> "none", inbound |-> 0] )
+/\ breachLatched = FALSE
+/\ liabAtClose = 0
+/\ emis = ( E1 :> [dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0, claim |-> 0] @@
+  E2 :> [dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0, claim |-> 0] )
+/\ govVer = 0
+/\ claims = ( K1 :>
+      [ owner |-> CA,
+        dest |-> CA,
+        amt |-> 1,
+        state |-> "submitted",
+        ver |-> 0 ] @@
+  K2 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] @@
+  K3 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] @@
+  K4 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] )
+/\ gap = FALSE
+/\ wall = "open"
+/\ seasonAuth = 0
+/\ badEvidence = FALSE
+/\ refundLiab = 0
+/\ reservedAcct = (CA :> 0 @@ CB :> 0)
+/\ evidence = 0
+/\ badGov = FALSE
+/\ reserve = 0
+/\ badLate = FALSE
+
+State 3: <AuthClose line 309, col 5 to line 314, col 46 of module CASTLE>
+/\ phase = "closing"
+/\ inbounds = (N1 :> [amt |-> 0, state |-> "none"] @@ N2 :> [amt |-> 0, state |-> "none"])
+/\ bal = 2
+/\ refs = ( R1 :> [amt |-> 0, state |-> "none", inbound |-> 0] @@
+  R2 :> [amt |-> 0, state |-> "none", inbound |-> 0] )
+/\ breachLatched = FALSE
+/\ liabAtClose = 0
+/\ emis = ( E1 :> [dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0, claim |-> 0] @@
+  E2 :> [dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0, claim |-> 0] )
+/\ govVer = 0
+/\ claims = ( K1 :>
+      [ owner |-> CA,
+        dest |-> CA,
+        amt |-> 1,
+        state |-> "submitted",
+        ver |-> 0 ] @@
+  K2 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] @@
+  K3 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] @@
+  K4 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] )
+/\ gap = FALSE
+/\ wall = "open"
+/\ seasonAuth = 0
+/\ badEvidence = FALSE
+/\ refundLiab = 0
+/\ reservedAcct = (CA :> 0 @@ CB :> 0)
+/\ evidence = 0
+/\ badGov = FALSE
+/\ reserve = 0
+/\ badLate = FALSE
+
+State 4: <AuthorizeClaim(K1) line 129, col 5 to line 144, col 46 of module CASTLE>
+/\ phase = "closing"
+/\ inbounds = (N1 :> [amt |-> 0, state |-> "none"] @@ N2 :> [amt |-> 0, state |-> "none"])
+/\ bal = 1
+/\ refs = ( R1 :> [amt |-> 0, state |-> "none", inbound |-> 0] @@
+  R2 :> [amt |-> 0, state |-> "none", inbound |-> 0] )
+/\ breachLatched = FALSE
+/\ liabAtClose = 0
+/\ emis = ( E1 :> [dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0, claim |-> 0] @@
+  E2 :> [dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0, claim |-> 0] )
+/\ govVer = 0
+/\ claims = ( K1 :>
+      [ owner |-> CA,
+        dest |-> CA,
+        amt |-> 1,
+        state |-> "authorized",
+        ver |-> 0 ] @@
+  K2 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] @@
+  K3 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] @@
+  K4 :> [owner |-> 0, dest |-> 0, amt |-> 0, state |-> "none", ver |-> 0] )
+/\ gap = FALSE
+/\ wall = "open"
+/\ seasonAuth = 1
+/\ badEvidence = FALSE
+/\ refundLiab = 0
+/\ reservedAcct = (CA :> 1 @@ CB :> 0)
+/\ evidence = 0
+/\ badGov = FALSE
+/\ reserve = 0
+/\ badLate = TRUE
+
+701 states generated, 269 distinct states found, 214 states left on queue.
+The depth of the complete state graph search is 6.
+Finished in 03s at (2026-12-27 04:07:03)
+Trace exploration spec path: ./CASTLE_TTrace_1798344420.tla

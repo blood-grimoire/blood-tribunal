@@ -20,7 +20,7 @@ The instrument is `pkg/verify`, Blood's own verification package. The verdict vo
 
 A deterministic corpus does not replace a mathematical invariant. A property test does not become exhaustive because the test uses `pkg/verify`. Every verdict in this workspace carries its kind, and no claim in this workspace stands stronger than its kind.
 
-## The six sections
+## The sections
 
 | Section | Contents |
 |---|---|
@@ -29,6 +29,7 @@ A deterministic corpus does not replace a mathematical invariant. A property tes
 | `policy-properties/` | Properties of the policy substrate and the approval binding: monotonic strictness and the Oath binding over the BG-12 envelope shape. |
 | `lifecycle-models/` | The mandate lifecycle model: the human-readable specification, the TLA+ specification, the Blood state-space model, and the property that a dead mandate grants nothing. |
 | `emission-properties/` | Properties of the Hookcraft emission template (HC-10): substitution range, transaction-type stability, immutability, canonical length, and decode of the intended field set. |
+| `castle-model/` | The Bloodhook Castle integration model: the human-readable specification, the TLA+ specification, and the twelve Castle properties CST-P01 to CST-P12, checked on the reference TLC with a twelve-mutant guard-removal battery. |
 | `regression-witnesses/` | The counterexample traces and load-bearing cases the properties produced, pinned as regression tests. A defect that returns must fail here first. |
 
 ## The mandate model

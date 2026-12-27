@@ -120,3 +120,22 @@ The stated space for T1 to T4: every permitted substitution field (6 fields: Fir
 
 - `blood check` passes for the whole package, this section included.
 - `blood test` passes 23 of 23 across the six sections (18 standing, 5 new).
+
+## Castle integration properties (CST-P01 to CST-P12, added 2026-12-26)
+
+The Bloodhook Castle stands modeled as an integration system in `castle-model/`: the human-readable specification, the TLA+ specification, and the record.
+Four role accounts (Gatehouse, Dispenser, Keep, Delayed Reserve), claimants with Sybil multiplicity through multiple claim slots, claims and their authorizations, bounty and refund emissions with asynchronous settlement, refills, governance changes, outages, a breach latch, and season shutdown with authorization-close and settlement-close as separate points.
+
+The instrument is Java TLC from the Tribunal experiment environment.
+The court's Blood port (sTLA+) exists in the same environment, but its differential against TLC stands unrun — the historical attempt was OOM-killed — and no sTLA+ result is claimed here.
+
+The finite instance: 2 claimants, 4 claim slots, 2 emission slots, 2 inbounds, 2 refund slots, every amount 1 unit, ration 2, season cap 3, one governance change, evidence levels 0 to 2.
+TLC checks the model under symmetry over the five constant sets and explores one canonical representative of each orbit; every invariant is symmetric in the five sets, so the verdict stands over the whole space.
+
+**Verdict: Proved** over the explored state space of the finite instance, for each of the twelve properties.
+
+- The clean model explores clean: 51,798,097 states generated, 6,784,560 distinct states, depth 37. No invariant violated. TLC's fingerprint-collision estimates for the run: 1.7E-5 optimistic, 3.0E-7 actual.
+- Mutant battery: twelve guard-removal mutants, one per property. All twelve caught, each under the invariant its guard exists to hold. CST-P01 caught at 923 states generated, CST-P02 at 1,030, CST-P03 at 256, CST-P04 at 20,180, CST-P05 at 753,246, CST-P06 at 262, CST-P07 at 701, CST-P08 at 1,282, CST-P09 at 1,144, CST-P10 at 527, CST-P11 at 55, CST-P12 at 19,590.
+- The properties: CST-P01 one claim, one bounty payment. CST-P02 one inbound, no excessive or duplicate refunds. CST-P03 a bounty cannot change its authorized destination. CST-P04 the account ration cannot be exceeded. CST-P05 authorized bounties cannot exceed the season cap. CST-P06 internal transfers cannot create external payout authority. CST-P07 a closed season cannot authorize new claims. CST-P08 pending emissions retain their reserved allowance. CST-P09 a governance change invalidates outdated control assumptions. CST-P10 a confirmed breach cannot return silently to OPEN. CST-P11 incomplete evidence cannot produce WALL HELD. CST-P12 season closure preserves outstanding refund liabilities.
+- The verdicts are evidence about the specification as modeled. No verdict here judges any Hook's code, and no implementation correctness is claimed.
+- The full record, the bounds, the instrument note, and one disclosed plumbing rewrite in three mutants stand in `castle-model/CASTLE-RECORD.md`.
