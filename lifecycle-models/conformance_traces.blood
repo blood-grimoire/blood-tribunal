@@ -42,12 +42,14 @@ test "conformance trace m3-commit-any-outcome: TLC counterexample replays on mut
     let acts: Vec<MAct> = [
         MAct.Issue { id: 1, tx: 0, amt: 1 },
         MAct.Reserve { id: 1, actor: 0 },
+        MAct.SignCommit { id: 1 },
         MAct.Commit { id: 1 },
     ]
     let expect: Vec<str> = [
         "S0,0,0,0,0,3,0,0,0,0,0,0,1.0.1.0.0.0.0,0.0.0.0.0.0.0",
         "S0,0,0,0,0,3,0,0,0,0,1,0,2.0.1.1.0.0.0,0.0.0.0.0.0.0",
-        "S0,0,0,0,0,3,0,0,0,0,0,1,3.0.1.1.0.1.0,0.0.0.0.0.0.0",
+        "S0,0,0,0,0,3,0,0,0,0,1,0,2.0.1.1.0.0.1,0.0.0.0.0.0.0",
+        "S0,0,0,0,0,3,0,0,0,0,0,1,3.0.1.1.0.1.1,0.0.0.0.0.0.0",
     ]
     replay_trace(acts, expect, 3, "COV-S07")
 }
@@ -128,4 +130,34 @@ test "conformance trace m9-forfeit-restores: TLC counterexample replays on mutan
         "S0,0,0,0,0,3,0,0,0,0,0,0,1.0.1.0.0.0.1,0.0.0.0.0.0.0",
     ]
     replay_trace(acts, expect, 9, "mandate.crossing_discipline")
+}
+
+test "conformance trace m10-signcommit-without-live: TLC counterexample replays on mutant 10, refused by the sound model" {
+    let acts: Vec<MAct> = [
+        MAct.Issue { id: 1, tx: 0, amt: 1 },
+        MAct.Reserve { id: 1, actor: 0 },
+        MAct.Revoke,
+        MAct.SignCommit { id: 1 },
+    ]
+    let expect: Vec<str> = [
+        "S0,0,0,0,0,3,0,0,0,0,0,0,1.0.1.0.0.0.0,0.0.0.0.0.0.0",
+        "S0,0,0,0,0,3,0,0,0,0,1,0,2.0.1.1.0.0.0,0.0.0.0.0.0.0",
+        "S1,0,0,0,0,3,0,0,0,0,1,0,2.0.1.1.0.0.0,0.0.0.0.0.0.0",
+        "S1,0,0,0,0,3,0,0,0,2,1,0,2.0.1.1.0.0.1,0.0.0.0.0.0.0",
+    ]
+    replay_trace(acts, expect, 10, "mandate.grant_discipline")
+}
+
+test "conformance trace m11-success-without-crossing: TLC counterexample replays on mutant 11, refused by the sound model" {
+    let acts: Vec<MAct> = [
+        MAct.Issue { id: 1, tx: 0, amt: 1 },
+        MAct.Reserve { id: 1, actor: 0 },
+        MAct.Resolve { id: 1, ok: true },
+    ]
+    let expect: Vec<str> = [
+        "S0,0,0,0,0,3,0,0,0,0,0,0,1.0.1.0.0.0.0,0.0.0.0.0.0.0",
+        "S0,0,0,0,0,3,0,0,0,0,1,0,2.0.1.1.0.0.0,0.0.0.0.0.0.0",
+        "S0,0,0,0,0,3,0,0,0,0,1,0,2.0.1.2.0.0.0,0.0.0.0.0.0.0",
+    ]
+    replay_trace(acts, expect, 11, "mandate.success_needs_crossing")
 }

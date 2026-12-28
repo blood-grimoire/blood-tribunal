@@ -28,6 +28,16 @@
 (* before the crossing releases the approval (Release); a failure          *)
 (* known after it spends the approval (Forfeit): the expenditure           *)
 (* returns, the permission does not (COV-G03).                             *)
+(*                                                                         *)
+(* Repair of 2026-12-28 (Astra closure review, COV-CL07; see               *)
+(* REFINEMENT-2026-12-28.md in this folder): SignCommit now stands          *)
+(* behind Live — a signing commitment requires current grant               *)
+(* eligibility at the commitment point, so a pending stop, an              *)
+(* applied stop, a revocation, or expiry each block a new                  *)
+(* commitment — and a success outcome now requires the crossing:           *)
+(* Resolve to success and Commit both require crossed, stated by           *)
+(* the invariant SuccessNeedsCrossing. A failure may still be              *)
+(* known before the crossing; a success may not.                           *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets
 
@@ -126,6 +136,7 @@ Reserve(i, actor) ==
 Resolve(i, ok) ==
     /\ appr[i].state = "reserved"
     /\ appr[i].outcome = "unknown"
+    /\ ok => appr[i].crossed
     /\ appr' = [appr EXCEPT ![i] =
                   [appr[i] EXCEPT !.outcome = IF ok THEN "success"
                                                    ELSE "failed"]]
@@ -136,6 +147,7 @@ Resolve(i, ok) ==
 Commit(i) ==
     /\ appr[i].state = "reserved"
     /\ appr[i].outcome = "success"
+    /\ appr[i].crossed
     /\ appr' = [appr EXCEPT ![i] =
                   [appr[i] EXCEPT !.state = "consumed",
                                   !.commits = appr[i].commits + 1]]
@@ -161,10 +173,13 @@ SignCommit(i) ==
     /\ appr[i].state = "reserved"
     /\ appr[i].outcome = "unknown"
     /\ ~appr[i].crossed
+    /\ Live
+    /\ bad' = IF GrantBad("principal") /= "none"
+              THEN GrantBad("principal") ELSE bad
     /\ appr' = [appr EXCEPT ![i] =
                   [appr[i] EXCEPT !.crossed = TRUE]]
     /\ UNCHANGED << status, kill, stopPending, now, policyVer,
-                    allowance, session, service, recoverable, bad,
+                    allowance, session, service, recoverable,
                     reserved, consumed, executed >>
 
 Forfeit(i) ==
@@ -314,6 +329,9 @@ CrossingDiscipline ==
 SpentIsFailedCrossed ==
     \A i \in Ids : appr[i].state = "spent" =>
         appr[i].outcome = "failed" /\ appr[i].crossed
+
+SuccessNeedsCrossing ==
+    \A i \in Ids : appr[i].outcome = "success" => appr[i].crossed
 
 (***************************************************************************)
 (* Liveness properties, under the fairness conditions of Spec.             *)

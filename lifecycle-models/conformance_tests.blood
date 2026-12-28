@@ -5,9 +5,11 @@ namespace tribunal
 // the reference TLC: corroboration, not equivalence. This file
 // performs the comparison at the level BG-R06 names: the
 // labeled transition relation itself, the terminal states, and
-// the counterexamples. The constants below are the REFINED
-// model's (refinement of 2026-12-27: 613,152 states /
-// 3,293,048 transitions); the pre-refinement constants
+// the counterexamples. The constants below are the REPAIRED
+// model's (repair of 2026-12-28: 398,304 states / 2,059,688
+// transitions); the refined model's constants (613,152 /
+// 3,293,048) stand in REFINEMENT-2026-12-27.md, scoped to the
+// model at tribunal c205659, and the pre-refinement constants
 // (160,992 / 853,864) stand in the Milestone 4 record, scoped
 // to the pre-refinement model.
 //
@@ -252,19 +254,19 @@ pub fn replay_trace(acts: Vec<MAct>, expect: Vec<str>, defect: u8, op: str) need
 }
 
 // The TLC side's digests for the sound model, from the
-// extraction of the reference dump of the REFINED model
+// extraction of the reference dump of the REPAIRED model
 // (experiment environment, conformance/runs/
-// refined-nohist-inv.json; set fingerprints there:
-// states 382a8ea9…, transitions 8b409b7f…).
-pub const TLC_STATES_SUM: u64 = 15138938549640279024
-pub const TLC_STATES_XOR: u64 = 2758063706140991552
-pub const TLC_TRANS_SUM: u64 = 6339510474238094816
-pub const TLC_TRANS_XOR: u64 = 2872198640126721024
+// repair-nohist-inv.json; set fingerprints there:
+// states 83ee833a…, transitions 10de341a…).
+pub const TLC_STATES_SUM: u64 = 671490258953201552
+pub const TLC_STATES_XOR: u64 = 9541415919764024384
+pub const TLC_TRANS_SUM: u64 = 7786054571481793888
+pub const TLC_TRANS_XOR: u64 = 4917917650478974272
 
 test "conformance: the sound model's transition relation matches the TLC reference" {
     let st = explore_conf(0)
-    std.test.assert_eq("states", st.states, 613152)
-    std.test.assert_eq("transitions", st.transitions, 3293048)
+    std.test.assert_eq("states", st.states, 398304)
+    std.test.assert_eq("transitions", st.transitions, 2059688)
     std.test.assert_eq("listed actions with no step", st.listed_none, 0)
     std.test.assert_eq("terminal states", st.terminals, 0)
     std.test.assert_eq("transitions into violating states", st.entering_bad, 0)
@@ -274,9 +276,9 @@ test "conformance: the sound model's transition relation matches the TLC referen
     std.test.assert_eq("transition digest xor", st.t_xor, TLC_TRANS_XOR)
     // Per-action digests, same extraction, in act_index order
     // (AgentRaise is absent from the sound model's alphabet).
-    let exp_count: Vec<u64> = [0, 204384, 39312, 184320, 306576, 92160, 12544, 153288, 92160, 102192, 10240, 368640, 613152, 306576, 306576, 92160, 408768]
-    let exp_sum: Vec<u64> = [0, 7556262090192750272, 3785226637968455776, 16242622094886245632, 3859919481281426632, 14066285529504737152, 6283027678543512576, 1087515309190337240, 8111996282704581248, 14154199690701577472, 3166092103431497472, 12327694372633553536, 9250283787020843456, 16840133974150874080, 10804339763888634880, 3404183095691974528, 4526937098413954176]
-    let exp_xor: Vec<u64> = [0, 8146818496953251648, 5114267060838682112, 2924357311925707200, 6383244872763990656, 6020992772990839488, 12604591811703030464, 15687666877413457568, 239017089814793024, 17016725639695735584, 16837135219108656128, 14647001472325193600, 1913304055349531200, 17399798885433788928, 16593055582301156096, 15566781840294304000, 6691657155492727040]
+    let exp_count: Vec<u64> = [0, 132768, 23760, 74880, 199152, 74880, 9984, 99576, 74880, 66384, 8320, 224640, 398304, 199152, 199152, 8320, 265536]
+    let exp_sum: Vec<u64> = [0, 17992967980262426304, 4637992963663160416, 5495037646751656512, 12059181804349303032, 17758113186448772032, 15830007376353296000, 5129010008565106984, 3362482751795510720, 12937402047762694400, 5913404485934661312, 10542437070539244480, 3403157507039719616, 15441011641830069920, 542571959798129408, 17660512382299162176, 6654716347765293504]
+    let exp_xor: Vec<u64> = [0, 12320897054636650688, 4833904997989587648, 7345865304888292160, 2867602772494165184, 56274363910230080, 13266422000225196928, 16032565697789845952, 7823447142882364288, 13506017501676251808, 1970917914000167296, 7125880759639726080, 2452869288380169152, 9284933662226278496, 4992633830429898240, 12431856964354832384, 7787604886149785536]
     let k: u64 = 0
     while k < 17 {
         std.test.assert_eq("per-action count", st.act_count[k], exp_count[k])
@@ -342,6 +344,18 @@ test "conformance: mutant 8 gains transitions into violating states" {
 
 test "conformance: mutant 9 gains transitions into violating states" {
     let st = explore_conf(9)
+    assert st.entering_bad > 0
+    assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
+}
+
+test "conformance: mutant 10 gains transitions into violating states" {
+    let st = explore_conf(10)
+    assert st.entering_bad > 0
+    assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
+}
+
+test "conformance: mutant 11 gains transitions into violating states" {
+    let st = explore_conf(11)
     assert st.entering_bad > 0
     assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
 }

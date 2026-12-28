@@ -33,6 +33,18 @@ namespace tribunal
 // stands, the exact confusion the refinement exists to
 // forbid.
 //
+// Repair of 2026-12-28 (Astra closure review, COV-CL07; see
+// REFINEMENT-2026-12-28.md in this folder): the sign-commit
+// step now stands behind the same liveness clauses as the
+// grant paths — a signing commitment requires current grant
+// eligibility at the commitment point — and a success
+// outcome now requires the crossing: resolve-to-success and
+// commit both check the crossing flag, stated by the check
+// mandate.success_needs_crossing. Defect 10 removes the
+// liveness clauses from the sign-commit guard alone.
+// Defect 11 removes the crossing requirement from
+// resolve-to-success and commit.
+//
 // The recovery condition, once satisfied, stays satisfied:
 // the model treats recovery evidence as monotone, so a
 // world where the condition withdraws is a different model,
@@ -108,7 +120,9 @@ pub enum MAct {
 /// 6 drops the kill-switch guard. 7 drops the principal
 /// guard. 8 drops the pending-stop guard. 9 makes the
 /// forfeit step restore the approval's state while its
-/// crossing record stands.
+/// crossing record stands. 10 drops the liveness clauses
+/// from the sign-commit guard alone. 11 drops the crossing
+/// requirement from resolve-to-success and commit.
 @derive(Copy)
 pub struct MandateModel {
     pub defect: u8,
@@ -192,6 +206,28 @@ fn guard_reserve(m: MandateModel, s: MState, id: u64, actor: u64) -> bool {
     true
 }
 
+/// The sign-commit guard. A signing commitment is a grant
+/// of execution permission, so it stands behind the same
+/// liveness clauses as issue and reserve — the repair of
+/// 2026-12-28 (COV-CL07): current grant eligibility at the
+/// commitment point. Defect 10 removes the liveness clauses
+/// from this guard alone, the omission the closure review
+/// found; defects 1, 4, 6, and 8 remove their clause here
+/// exactly as they do from the grant guards, mirroring the
+/// shared Live definition of the TLA+ form.
+fn guard_sign_commit(m: MandateModel, s: MState, id: u64) -> bool {
+    let w: u64 = ap_word(s, id)
+    if ap_state(w) != AP_RESERVED { return false }
+    if ap_outcome(w) != OC_UNKNOWN { return false }
+    if ap_crossed(w) != 0 { return false }
+    if m.defect == 10 { return true }
+    if m.defect != 4 && s.status != 0 { return false }
+    if m.defect != 6 && s.kill { return false }
+    if m.defect != 8 && s.stop_pending { return false }
+    if m.defect != 1 && s.now >= M_EXPIRY { return false }
+    true
+}
+
 // ---------------------------------------------------------------------
 // The verify.Model implementation.
 // ---------------------------------------------------------------------
@@ -231,16 +267,23 @@ impl verify.Model<MState, MAct> for MandateModel {
                 }
             }
             if ap_state(w) == AP_RESERVED && ap_outcome(w) == OC_UNKNOWN {
-                out.push(MAct.Resolve { id: id, ok: true })
+                // A success outcome requires the crossing
+                // (repair of 2026-12-28, COV-CL07); a failure
+                // may be known before it. Defect 11 lists the
+                // success resolution without the crossing.
+                if m.defect == 11 || ap_crossed(w) == 1 {
+                    out.push(MAct.Resolve { id: id, ok: true })
+                }
                 out.push(MAct.Resolve { id: id, ok: false })
             }
-            if ap_state(w) == AP_RESERVED && (m.defect == 3 || ap_outcome(w) == OC_SUCCESS) {
+            if ap_state(w) == AP_RESERVED && (m.defect == 3 || ap_outcome(w) == OC_SUCCESS)
+                && (m.defect == 11 || ap_crossed(w) == 1) {
                 out.push(MAct.Commit { id: id })
             }
             if ap_state(w) == AP_RESERVED && ap_outcome(w) == OC_FAILED && ap_crossed(w) == 0 {
                 out.push(MAct.Release { id: id })
             }
-            if ap_state(w) == AP_RESERVED && ap_outcome(w) == OC_UNKNOWN && ap_crossed(w) == 0 {
+            if guard_sign_commit(m, s, id) {
                 out.push(MAct.SignCommit { id: id })
             }
             if ap_state(w) == AP_RESERVED && ap_outcome(w) == OC_FAILED && ap_crossed(w) == 1 {
@@ -282,6 +325,7 @@ impl verify.Model<MState, MAct> for MandateModel {
             MAct.Resolve { id, ok } => {
                 let w: u64 = ap_word(s, id)
                 if ap_state(w) != AP_RESERVED || ap_outcome(w) != OC_UNKNOWN { return Option<MState>.None }
+                if ok && m.defect != 11 && ap_crossed(w) == 0 { return Option<MState>.None }
                 let oc: u64 = if ok { OC_SUCCESS } else { OC_FAILED }
                 Option<MState>.Some(set_ap(s, id, ap_make(AP_RESERVED, ap_tx(w), ap_amt(w), oc, ap_ver(w), ap_commits(w), ap_crossed(w))))
             }
@@ -289,6 +333,7 @@ impl verify.Model<MState, MAct> for MandateModel {
                 let w: u64 = ap_word(s, id)
                 if ap_state(w) != AP_RESERVED { return Option<MState>.None }
                 if m.defect != 3 && ap_outcome(w) != OC_SUCCESS { return Option<MState>.None }
+                if m.defect != 11 && ap_crossed(w) == 0 { return Option<MState>.None }
                 let n = set_ap(s, id, ap_make(AP_CONSUMED, ap_tx(w), ap_amt(w), ap_outcome(w), ap_ver(w), ap_commits(w) + 1, ap_crossed(w)))
                 n.reserved = n.reserved - ap_amt(w)
                 n.consumed = n.consumed + ap_amt(w)
@@ -304,9 +349,16 @@ impl verify.Model<MState, MAct> for MandateModel {
             }
             MAct.SignCommit { id } => {
                 let w: u64 = ap_word(s, id)
-                if ap_state(w) != AP_RESERVED || ap_outcome(w) != OC_UNKNOWN { return Option<MState>.None }
-                if ap_crossed(w) != 0 { return Option<MState>.None }
-                Option<MState>.Some(set_ap(s, id, ap_make(AP_RESERVED, ap_tx(w), ap_amt(w), ap_outcome(w), ap_ver(w), ap_commits(w), 1)))
+                if !guard_sign_commit(m, s, id) { return Option<MState>.None }
+                let n = set_ap(s, id, ap_make(AP_RESERVED, ap_tx(w), ap_amt(w), ap_outcome(w), ap_ver(w), ap_commits(w), 1))
+                // A commitment taken outside the liveness
+                // guard (defects 1, 4, 6, 8, 10) records the
+                // bad grant, as issue and reserve do; the
+                // sound guard makes every nonzero code
+                // unreachable here.
+                let bad: u8 = grant_bad(n, 0)
+                if bad != 0 { n.bad = bad }
+                Option<MState>.Some(n)
             }
             MAct.Forfeit { id } => {
                 let w: u64 = ap_word(s, id)
@@ -429,6 +481,9 @@ impl verify.Model<MState, MAct> for MandateModel {
             }
             if ap_state(w) == AP_SPENT && (ap_outcome(w) != OC_FAILED || ap_crossed(w) == 0) {
                 broken.push(verify.FailureId.invariant("mandate.crossing_discipline", verify.FailureKind.Custom("spent-without-failed-crossing")))
+            }
+            if ap_outcome(w) == OC_SUCCESS && ap_crossed(w) == 0 {
+                broken.push(verify.FailureId.invariant("mandate.success_needs_crossing", verify.FailureKind.Custom("success-without-crossing")))
             }
             if ap_commits(w) > 1 {
                 broken.push(verify.FailureId.invariant("COV-S04", verify.FailureKind.Custom("double-consume")))

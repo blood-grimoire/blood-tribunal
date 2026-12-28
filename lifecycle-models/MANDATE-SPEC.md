@@ -84,6 +84,12 @@ A failure that arrives after the crossing spends the approval instead.
 A spend returns the amount to free authority.
 A spend never returns the approval.
 Restoring an amount and restoring an approval are separate acts.
+The crossing itself requires the mandate to stand live at the commitment point.
+A stop requested, a stop applied, a revocation, or expiry each prevent a new crossing, exactly as they prevent a new grant.
+A success outcome can only follow the crossing.
+Failure may be known before the crossing; success may not, because an operation that was never committed to signing has no success to report.
+A commit therefore requires both the success outcome and the crossing.
+These two rules stand added by the repair of 2026-12-28, on the closure review's finding that the refined model permitted both violations.
 
 ## The stops
 
@@ -93,7 +99,8 @@ The operator can request the kill switch from any active state.
 A requested stop prevents new grants from the moment of the request.
 The stop completes as its own later step.
 A stop does not reverse an operation that a reservation already committed.
-A reservation granted before a stop can still reach its outcome.
+A reservation granted before a stop can still reach the outcomes that remain open to it: a failure, a release, or continued uncertainty.
+It cannot newly cross the signing commitment after the stop takes effect, and so it cannot reach a success.
 The model distinguishes new authority from authority already committed.
 This distinction is a rule of the model, not an accident of it.
 

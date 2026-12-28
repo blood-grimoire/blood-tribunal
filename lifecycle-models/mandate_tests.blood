@@ -25,8 +25,8 @@ test "lifecycle P6: the sound mandate model explores clean" {
         verify.Proof.Proved { stats } => {
             match stats {
                 verify.ProofStats.Graph { states, edges, .. } => {
-                    std.test.assert_eq("states", states, 613152)
-                    std.test.assert_eq("edges", edges, 3293048)
+                    std.test.assert_eq("states", states, 398304)
+                    std.test.assert_eq("edges", edges, 2059688)
                 }
                 _ => std.test.fail_msg("lifecycle P6: stats are not graph stats"),
             }
@@ -45,6 +45,8 @@ test "lifecycle P6 defects: every removed guard is caught" {
     verify.breaks("m7-stranger-grant", verdict_of(7), .{ op: .Some("mandate.grant_discipline") }).assert_caught()
     verify.breaks("m8-stop-pending-grant", verdict_of(8), .{ op: .Some("mandate.grant_discipline") }).assert_caught()
     verify.breaks("m9-forfeit-restores", verdict_of(9), .{ op: .Some("mandate.crossing_discipline") }).assert_caught()
+    verify.breaks("m10-signcommit-without-live", verdict_of(10), .{ op: .Some("mandate.grant_discipline") }).assert_caught()
+    verify.breaks("m11-success-without-crossing", verdict_of(11), .{ op: .Some("mandate.success_needs_crossing") }).assert_caught()
 }
 
 // ---------------------------------------------------------------------
@@ -107,8 +109,19 @@ test "lifecycle audits: stop, outcome, and recovery stay reachable" {
                 let w: u64 = ap_word(s, id)
                 if ap_state(w) == AP_RESERVED && ap_outcome(w) == OC_UNKNOWN {
                     unknown_states = unknown_states + 1
-                    if !has_act(acts, MAct.Resolve { id: id, ok: true }) { failures = failures + 1 }
+                    // A failure resolution stands open from
+                    // every unknown state. A success resolution
+                    // stands open exactly when the approval has
+                    // crossed the signing commitment — the
+                    // repair of 2026-12-28 (COV-CL07), audited
+                    // here in both directions so neither the
+                    // missing success nor a stray one passes.
                     if !has_act(acts, MAct.Resolve { id: id, ok: false }) { failures = failures + 1 }
+                    if ap_crossed(w) == 1 {
+                        if !has_act(acts, MAct.Resolve { id: id, ok: true }) { failures = failures + 1 }
+                    } else {
+                        if has_act(acts, MAct.Resolve { id: id, ok: true }) { failures = failures + 1 }
+                    }
                 }
                 id = id + 1
             }
@@ -233,4 +246,57 @@ test "lifecycle refinement: pending stop blocks grants; a crossed approval is sp
     std.test.assert_eq("forfeit consumes nothing", a5.consumed, 0)
     assert step_none(a5, MAct.Reserve { id: 1, actor: 0 })
     assert step_none(a5, MAct.Issue { id: 1, tx: 0, amt: 1 })
+}
+
+// ---------------------------------------------------------------------
+// The repair of 2026-12-28 (Astra closure review, COV-CL07),
+// at the scenario level. A signing commitment requires the
+// mandate to stand live at the commitment point: a stop
+// merely requested, a revocation, or expiry each close the
+// commitment path to a standing reservation. And a success
+// outcome requires the crossing: an approval that never
+// crossed cannot resolve to success and cannot commit.
+// ---------------------------------------------------------------------
+
+test "lifecycle repair: no commitment after a stop; no success without the crossing" {
+    let s0 = start_state()
+    // A stop merely requested already closes the commitment
+    // path, though the reservation itself stands.
+    let p1 = step_to(s0, MAct.Issue { id: 1, tx: 0, amt: 1 })
+    let p2 = step_to(p1, MAct.Reserve { id: 1, actor: 0 })
+    assert p2.status != 9
+    let p3 = step_to(p2, MAct.RequestStop)
+    assert p3.stop_pending
+    assert step_none(p3, MAct.SignCommit { id: 1 })
+    // The applied stop closes it too.
+    let p4 = step_to(p3, MAct.ApplyStop)
+    assert p4.kill
+    assert step_none(p4, MAct.SignCommit { id: 1 })
+    // Revocation closes it.
+    let r1 = step_to(p2, MAct.Revoke)
+    assert step_none(r1, MAct.SignCommit { id: 1 })
+    // Expiry closes it.
+    let e1 = step_to(p2, MAct.Tick)
+    let e2 = step_to(e1, MAct.Tick)
+    assert e2.status != 9
+    assert step_none(e2, MAct.SignCommit { id: 1 })
+    // Success without the crossing is refused at both the
+    // resolution and the commit.
+    assert step_none(p2, MAct.Resolve { id: 1, ok: true })
+    assert step_none(p2, MAct.Commit { id: 1 })
+    // A failure before the crossing still resolves and
+    // releases, exactly as the refinement requires.
+    let f1 = step_to(p2, MAct.Resolve { id: 1, ok: false })
+    assert f1.status != 9
+    let f2 = step_to(f1, MAct.Release { id: 1 })
+    assert f2.status != 9
+    // The sound path end to end: cross, succeed, commit.
+    let c1 = step_to(p2, MAct.SignCommit { id: 1 })
+    assert c1.status != 9
+    let c2 = step_to(c1, MAct.Resolve { id: 1, ok: true })
+    assert c2.status != 9
+    let c3 = step_to(c2, MAct.Commit { id: 1 })
+    assert c3.status != 9
+    std.test.assert_eq("committed approval consumed", ap_state(ap_word(c3, 1)), AP_CONSUMED)
+    std.test.assert_eq("commit consumed the amount", c3.consumed, 1)
 }
