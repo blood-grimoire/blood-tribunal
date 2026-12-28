@@ -38,9 +38,17 @@ test "witness W3: the defect traces refuse on the sound model" {
     let r1 = step_to(i1, MAct.Reserve { id: 1, actor: 0 })
     assert r1.status != 9
     assert step_none(r1, MAct.Commit { id: 1 })
+    // Amended 2026-12-28 under the COV-CL07 repair: a success
+    // without the crossing refuses — the pre-repair form of
+    // this trace resolved one, which was the defect. The
+    // approval crosses first now, as the repaired model
+    // requires.
+    assert step_none(r1, MAct.Resolve { id: 1, ok: true })
+    let x1 = step_to(r1, MAct.SignCommit { id: 1 })
+    assert x1.status != 9
     // The consumed-approval trace: a commit lands once, and
     // the same approval never commits again.
-    let ok = step_to(r1, MAct.Resolve { id: 1, ok: true })
+    let ok = step_to(x1, MAct.Resolve { id: 1, ok: true })
     assert ok.status != 9
     let c1 = step_to(ok, MAct.Commit { id: 1 })
     assert c1.status != 9

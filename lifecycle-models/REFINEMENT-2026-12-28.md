@@ -154,6 +154,22 @@ explorations, two trace replays). No test in the run
 timed out; no timeout is recorded as a verdict anywhere in
 this record.
 
+One correction to this record's own first filing, entered
+the same day: the suite's first full run after the repair
+returned **183/184** — regression witness W3
+(`regression-witnesses/witnesses_tests.blood`) still
+pinned the pre-repair path, resolving an approval to
+success with no crossing, and the repaired model refused
+it, exactly as the repair requires. The witness was
+amended to the repaired semantics — it now asserts that
+the uncrossed success refuses, then crosses and resolves —
+and the suite was re-run in full: 184/184. The first
+version of this record, filed with commit `b2505d3`,
+stated the 184/184 figure before that first full run's
+result had been read; the figure stands now on the re-run,
+and the sequence stands here so the record does not claim
+a cleaner run than the one that happened.
+
 ## What the deltas mean
 
 The space shrank: 613,152 → 398,304 states (×0.65);
