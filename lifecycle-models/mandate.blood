@@ -335,6 +335,16 @@ impl verify.Model<MState, MAct> for MandateModel {
             }
             MAct.AgentRaise => {
                 if m.defect != 5 { return Option<MState>.None }
+                // The reference mutant bounds the raise by its
+                // widened type constraint, allowance in
+                // 0..(ALLOWANCE + 2); without the same bound the
+                // mutant machine is infinite and no full
+                // enumeration terminates. Bound added 2026-12-27
+                // for the transition-conformance comparison
+                // (Milestone 4, Package A); the sound model is
+                // untouched — this arm is reachable only under
+                // defect 5.
+                if s.allowance >= M_ALLOWANCE + 2 { return Option<MState>.None }
                 let n = s
                 n.allowance = n.allowance + 1
                 Option<MState>.Some(n)

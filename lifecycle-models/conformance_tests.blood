@@ -1,0 +1,319 @@
+namespace tribunal
+
+// Transition-conformance harness (BG-R06). The Tribunal record
+// established state-count agreement between this Blood model and
+// the reference TLC (160,992 states / 853,864 transitions, depth
+// 18): corroboration, not equivalence. This file performs the
+// comparison at the level BG-R06 names: the labeled transition
+// relation itself, the terminal states, and the counterexamples.
+//
+// Method. Both sides are reduced to one canonical encoding
+// (stated in full in the Milestone 4 record): a state is its
+// field tuple with the approval words decoded; an action is its
+// name and parameters; a transition is from>action>to. The TLC
+// side is extracted from a `tlc -dump dot,actionlabels` graph of
+// mandate.tla (the no-history variant, executed held constant,
+// projected identically) by the extraction script preserved in
+// the Tribunal experiment environment. The Blood side is
+// explored here from the model's own init/actions/step — not
+// through pkg/verify's explorer, which halts at the first
+// violation and so cannot enumerate a mutant's full machine.
+// Digests are FNV-1a 64 per canonical string (the court's
+// checksum, a checksum and not a cryptographic hash), combined
+// as (count, wrapping sum, xor). The sound model's expected
+// digests below are the TLC side's, computed independently;
+// the mutant entry counts are Blood-side regression pins whose
+// cross-side evidence is the trace replay in
+// conformance_traces.blood.
+
+@overflow(wrap)
+pub fn cfnv(data: Vec<u8>) -> u64 {
+    let h: u64 = 14695981039346656037
+    let i: u64 = 0
+    while i < data.len() {
+        h = (h ^ data[i].to_u64()) * 1099511628211
+        i = i + 1
+    }
+    h
+}
+
+pub fn cfnv_str(s: str) -> u64 { cfnv(std.bytes.of_str(s)) }
+
+pub fn b01(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+pub fn canon_appr(w: u64) -> str {
+    "${ap_state(w)}.${ap_tx(w)}.${ap_amt(w)}.${ap_outcome(w)}.${ap_ver(w)}.${ap_commits(w)}"
+}
+
+/// The canonical state encoding, field for field as the
+/// extraction script computes it from the TLC dump.
+pub fn canon_state(s: MState) -> str {
+    "S${s.status},${b01(s.kill)},${b01(s.stop_pending)},${s.now},${s.policy_ver},${s.allowance},${s.session},${s.service},${b01(s.recoverable)},${s.bad},${s.reserved},${s.consumed},${canon_appr(s.appr1)},${canon_appr(s.appr2)}"
+}
+
+/// The canonical action encoding. Actor: principal 0, stranger
+/// 1. Resolve ok: false 0, true 1.
+pub fn canon_act(a: MAct) -> str {
+    match a {
+        MAct.Issue { id, tx, amt } => "Issue(${id},${tx},${amt})",
+        MAct.Reserve { id, actor } => "Reserve(${id},${actor})",
+        MAct.Resolve { id, ok } => "Resolve(${id},${b01(ok)})",
+        MAct.Commit { id } => "Commit(${id})",
+        MAct.Release { id } => "Release(${id})",
+        MAct.Revoke => "Revoke",
+        MAct.RequestStop => "RequestStop",
+        MAct.ApplyStop => "ApplyStop",
+        MAct.Tick => "Tick",
+        MAct.ChangePolicy => "ChangePolicy",
+        MAct.Restart => "Restart",
+        MAct.Crash => "Crash",
+        MAct.Recover => "Recover",
+        MAct.SetRecoverable => "SetRecoverable",
+        MAct.AgentRaise => "AgentRaise",
+    }
+}
+
+/// Action class index, in the extraction script's per-action
+/// table order: alphabetical by canonical name.
+pub fn act_index(a: MAct) -> u64 {
+    match a {
+        MAct.AgentRaise => 0,
+        MAct.ApplyStop => 1,
+        MAct.ChangePolicy => 2,
+        MAct.Commit { .. } => 3,
+        MAct.Crash => 4,
+        MAct.Issue { .. } => 5,
+        MAct.Recover => 6,
+        MAct.Release { .. } => 7,
+        MAct.RequestStop => 8,
+        MAct.Reserve { .. } => 9,
+        MAct.Resolve { .. } => 10,
+        MAct.Restart => 11,
+        MAct.Revoke => 12,
+        MAct.SetRecoverable => 13,
+        MAct.Tick => 14,
+    }
+}
+
+pub struct ConfStats {
+    pub states: u64,
+    pub transitions: u64,
+    pub listed_none: u64,
+    pub terminals: u64,
+    pub s_sum: u64,
+    pub s_xor: u64,
+    pub t_sum: u64,
+    pub t_xor: u64,
+    pub entering_bad: u64,
+    pub act_count: Vec<u64>,
+    pub act_sum: Vec<u64>,
+    pub act_xor: Vec<u64>,
+}
+
+/// Full exploration of one defect model from the model's own
+/// init/actions/step. A state is violating when the model's
+/// check returns any failure; entering_bad counts transitions
+/// whose target is violating.
+@overflow(wrap)
+pub fn explore_conf(defect: u8) -> ConfStats {
+    let model = MandateModel { defect: defect }
+    let seen: std.Map<MState, u64> = std.Map.new<MState, u64>()
+    let states: Vec<MState> = []
+    let inits: Vec<MState> = []
+    verify.Model.init(model, mut inits)
+    for s0 in inits {
+        if !seen.contains(s0) {
+            seen.insert(s0, states.len())
+            states.push(s0)
+        }
+    }
+    let act_count: Vec<u64> = []
+    let act_sum: Vec<u64> = []
+    let act_xor: Vec<u64> = []
+    let k: u64 = 0
+    while k < 15 {
+        act_count.push(0)
+        act_sum.push(0)
+        act_xor.push(0)
+        k = k + 1
+    }
+    let transitions: u64 = 0
+    let listed_none: u64 = 0
+    let terminals: u64 = 0
+    let entering_bad: u64 = 0
+    let s_sum: u64 = 0
+    let s_xor: u64 = 0
+    let t_sum: u64 = 0
+    let t_xor: u64 = 0
+    let head: u64 = 0
+    while head < states.len() {
+        let s = states[head]
+        head = head + 1
+        let cs = canon_state(s)
+        let sh = cfnv_str(cs)
+        s_sum = s_sum + sh
+        s_xor = s_xor ^ sh
+        let acts: Vec<MAct> = []
+        verify.Model.actions(model, s, mut acts)
+        if acts.len() == 0 { terminals = terminals + 1 }
+        for a in acts {
+            match verify.Model.step(model, s, a) {
+                Option.Some(t) => {
+                    transitions = transitions + 1
+                    let th = cfnv_str("${cs}>${canon_act(a)}>${canon_state(t)}")
+                    t_sum = t_sum + th
+                    t_xor = t_xor ^ th
+                    let ai = act_index(a)
+                    act_count[ai] = act_count[ai] + 1
+                    act_sum[ai] = act_sum[ai] + th
+                    act_xor[ai] = act_xor[ai] ^ th
+                    let broken: Vec<verify.FailureId> = []
+                    verify.Model.check(model, t, mut broken)
+                    if broken.len() > 0 { entering_bad = entering_bad + 1 }
+                    if !seen.contains(t) {
+                        seen.insert(t, states.len())
+                        states.push(t)
+                    }
+                }
+                Option.None => { listed_none = listed_none + 1 }
+            }
+        }
+    }
+    ConfStats {
+        states: states.len(), transitions: transitions,
+        listed_none: listed_none, terminals: terminals,
+        s_sum: s_sum, s_xor: s_xor, t_sum: t_sum, t_xor: t_xor,
+        entering_bad: entering_bad,
+        act_count: act_count, act_sum: act_sum, act_xor: act_xor,
+    }
+}
+
+/// Replay one TLC counterexample trace (conformance_traces
+/// .blood, generated from the reference checker's own trace
+/// dumps) against both Blood machines. On the mutant: every
+/// step lands and every state matches the trace's canonical
+/// encoding, and the final state violates under the named
+/// invariant. On the sound model: the path is refused — some
+/// step returns no successor — and every step before the
+/// refusal lands on the same states as the mutant path, so
+/// the refusing step is exactly a transition the removed
+/// guard controlled.
+pub fn replay_trace(acts: Vec<MAct>, expect: Vec<str>, defect: u8, op: str) needs { std.test.Asserts } {
+    let mutant = MandateModel { defect: defect }
+    let sound = MandateModel { defect: 0 }
+    let inits: Vec<MState> = []
+    verify.Model.init(mutant, mut inits)
+    let s = inits[0]
+    let i: u64 = 0
+    while i < acts.len() {
+        match verify.Model.step(mutant, s, acts[i]) {
+            Option.Some(n) => {
+                std.test.assert_eq("trace state after step", canon_state(n), expect[i])
+                s = n
+            }
+            Option.None => std.test.fail_msg("a TLC counterexample step is refused by the Blood mutant"),
+        }
+        i = i + 1
+    }
+    let broken: Vec<verify.FailureId> = []
+    verify.Model.check(mutant, s, mut broken)
+    let found: bool = false
+    for f in broken { if f.op == op { found = true } }
+    assert found
+    let s2 = inits[0]
+    let j: u64 = 0
+    let refused: bool = false
+    while j < acts.len() && !refused {
+        match verify.Model.step(sound, s2, acts[j]) {
+            Option.Some(n) => {
+                std.test.assert_eq("sound prefix state", canon_state(n), expect[j])
+                s2 = n
+                j = j + 1
+            }
+            Option.None => { refused = true }
+        }
+    }
+    assert refused
+}
+
+// The TLC side's digests for the sound model, from the
+// extraction of the reference dump (experiment environment,
+// conformance/nohist-inv.json; set fingerprints there:
+// states 40fed6f8…, transitions 0b1ddd94…).
+pub const TLC_STATES_SUM: u64 = 9018436784108410256
+pub const TLC_STATES_XOR: u64 = 17271831948160141952
+pub const TLC_TRANS_SUM: u64 = 3640183329596199936
+pub const TLC_TRANS_XOR: u64 = 7887597183891040448
+
+test "conformance: the sound model's transition relation matches the TLC reference" {
+    let st = explore_conf(0)
+    std.test.assert_eq("states", st.states, 160992)
+    std.test.assert_eq("transitions", st.transitions, 853864)
+    std.test.assert_eq("listed actions with no step", st.listed_none, 0)
+    std.test.assert_eq("terminal states", st.terminals, 0)
+    std.test.assert_eq("transitions into violating states", st.entering_bad, 0)
+    std.test.assert_eq("state digest sum", st.s_sum, TLC_STATES_SUM)
+    std.test.assert_eq("state digest xor", st.s_xor, TLC_STATES_XOR)
+    std.test.assert_eq("transition digest sum", st.t_sum, TLC_TRANS_SUM)
+    std.test.assert_eq("transition digest xor", st.t_xor, TLC_TRANS_XOR)
+    // Per-action digests, same extraction, in act_index order
+    // (AgentRaise is absent from the sound model's alphabet).
+    let exp_count: Vec<u64> = [0, 53664, 11088, 47232, 80496, 12800, 40248, 47232, 26832, 10496, 94464, 160992, 80496, 80496, 107328]
+    let exp_sum: Vec<u64> = [0, 3936429668235056320, 8006109412107845856, 9940167512328246720, 8805571776092647928, 10254535167250414720, 112208356827128776, 2720660438265140160, 7473541916775992896, 8697728882624204544, 2957321752623885696, 17488845732083903424, 16399857507075825888, 11797208146909518912, 5730461502653697792]
+    let exp_xor: Vec<u64> = [0, 3181172590376320576, 3029330484532843008, 8395035003817589952, 17306781824652387712, 9871301730944489664, 16357857815199559360, 3155391118133038016, 8804176895600690496, 17883496603293414080, 10091473370571001792, 16574407604336100864, 9784970627711862144, 7034798560840248672, 11646354873565361824]
+    let k: u64 = 0
+    while k < 15 {
+        std.test.assert_eq("per-action count", st.act_count[k], exp_count[k])
+        std.test.assert_eq("per-action digest sum", st.act_sum[k], exp_sum[k])
+        std.test.assert_eq("per-action digest xor", st.act_xor[k], exp_xor[k])
+        k = k + 1
+    }
+}
+
+// One test per mutant, so a single slow exploration cannot
+// sink the rest and each mutant's result stands on its own.
+// The comparison point is the pinned TLC sound digest: a
+// mutant conforms as caught when its own machine gains
+// transitions into violating states and its transition
+// relation differs from the sound reference.
+test "conformance: mutant 1 gains transitions into violating states" {
+    let st = explore_conf(1)
+    assert st.entering_bad > 0
+    assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
+}
+
+test "conformance: mutant 2 gains transitions into violating states" {
+    let st = explore_conf(2)
+    assert st.entering_bad > 0
+    assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
+}
+
+test "conformance: mutant 3 gains transitions into violating states" {
+    let st = explore_conf(3)
+    assert st.entering_bad > 0
+    assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
+}
+
+test "conformance: mutant 4 gains transitions into violating states" {
+    let st = explore_conf(4)
+    assert st.entering_bad > 0
+    assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
+}
+
+test "conformance: mutant 5 gains transitions into violating states" {
+    let st = explore_conf(5)
+    assert st.entering_bad > 0
+    assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
+}
+
+test "conformance: mutant 6 gains transitions into violating states" {
+    let st = explore_conf(6)
+    assert st.entering_bad > 0
+    assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
+}
+
+test "conformance: mutant 7 gains transitions into violating states" {
+    let st = explore_conf(7)
+    assert st.entering_bad > 0
+    assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
+}
