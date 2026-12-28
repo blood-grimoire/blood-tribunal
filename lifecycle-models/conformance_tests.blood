@@ -2,10 +2,14 @@ namespace tribunal
 
 // Transition-conformance harness (BG-R06). The Tribunal record
 // established state-count agreement between this Blood model and
-// the reference TLC (160,992 states / 853,864 transitions, depth
-// 18): corroboration, not equivalence. This file performs the
-// comparison at the level BG-R06 names: the labeled transition
-// relation itself, the terminal states, and the counterexamples.
+// the reference TLC: corroboration, not equivalence. This file
+// performs the comparison at the level BG-R06 names: the
+// labeled transition relation itself, the terminal states, and
+// the counterexamples. The constants below are the REFINED
+// model's (refinement of 2026-12-27: 613,152 states /
+// 3,293,048 transitions); the pre-refinement constants
+// (160,992 / 853,864) stand in the Milestone 4 record, scoped
+// to the pre-refinement model.
 //
 // Method. Both sides are reduced to one canonical encoding
 // (stated in full in the Milestone 4 record): a state is its
@@ -42,7 +46,7 @@ pub fn cfnv_str(s: str) -> u64 { cfnv(std.bytes.of_str(s)) }
 pub fn b01(b: bool) -> u64 { if b { 1 } else { 0 } }
 
 pub fn canon_appr(w: u64) -> str {
-    "${ap_state(w)}.${ap_tx(w)}.${ap_amt(w)}.${ap_outcome(w)}.${ap_ver(w)}.${ap_commits(w)}"
+    "${ap_state(w)}.${ap_tx(w)}.${ap_amt(w)}.${ap_outcome(w)}.${ap_ver(w)}.${ap_commits(w)}.${ap_crossed(w)}"
 }
 
 /// The canonical state encoding, field for field as the
@@ -60,6 +64,8 @@ pub fn canon_act(a: MAct) -> str {
         MAct.Resolve { id, ok } => "Resolve(${id},${b01(ok)})",
         MAct.Commit { id } => "Commit(${id})",
         MAct.Release { id } => "Release(${id})",
+        MAct.SignCommit { id } => "SignCommit(${id})",
+        MAct.Forfeit { id } => "Forfeit(${id})",
         MAct.Revoke => "Revoke",
         MAct.RequestStop => "RequestStop",
         MAct.ApplyStop => "ApplyStop",
@@ -82,16 +88,18 @@ pub fn act_index(a: MAct) -> u64 {
         MAct.ChangePolicy => 2,
         MAct.Commit { .. } => 3,
         MAct.Crash => 4,
-        MAct.Issue { .. } => 5,
-        MAct.Recover => 6,
-        MAct.Release { .. } => 7,
-        MAct.RequestStop => 8,
-        MAct.Reserve { .. } => 9,
-        MAct.Resolve { .. } => 10,
-        MAct.Restart => 11,
-        MAct.Revoke => 12,
-        MAct.SetRecoverable => 13,
-        MAct.Tick => 14,
+        MAct.Forfeit { .. } => 5,
+        MAct.Issue { .. } => 6,
+        MAct.Recover => 7,
+        MAct.Release { .. } => 8,
+        MAct.RequestStop => 9,
+        MAct.Reserve { .. } => 10,
+        MAct.Resolve { .. } => 11,
+        MAct.Restart => 12,
+        MAct.Revoke => 13,
+        MAct.SetRecoverable => 14,
+        MAct.SignCommit { .. } => 15,
+        MAct.Tick => 16,
     }
 }
 
@@ -131,7 +139,7 @@ pub fn explore_conf(defect: u8) -> ConfStats {
     let act_sum: Vec<u64> = []
     let act_xor: Vec<u64> = []
     let k: u64 = 0
-    while k < 15 {
+    while k < 17 {
         act_count.push(0)
         act_sum.push(0)
         act_xor.push(0)
@@ -194,10 +202,14 @@ pub fn explore_conf(defect: u8) -> ConfStats {
 /// step lands and every state matches the trace's canonical
 /// encoding, and the final state violates under the named
 /// invariant. On the sound model: the path is refused — some
-/// step returns no successor — and every step before the
-/// refusal lands on the same states as the mutant path, so
-/// the refusing step is exactly a transition the removed
-/// guard controlled.
+/// step returns no successor, or lands on a different state
+/// than the mutant path — and every step before the refusal
+/// lands on the same states as the mutant path, so the
+/// refusing step is exactly a transition the defect changed.
+/// (The different-state form stands added 2026-12-27 for
+/// defect 9, whose forfeit step is enabled in both models
+/// and differs in where it lands; the no-successor form
+/// covers the guard-removal defects as before.)
 pub fn replay_trace(acts: Vec<MAct>, expect: Vec<str>, defect: u8, op: str) needs { std.test.Asserts } {
     let mutant = MandateModel { defect: defect }
     let sound = MandateModel { defect: 0 }
@@ -226,9 +238,12 @@ pub fn replay_trace(acts: Vec<MAct>, expect: Vec<str>, defect: u8, op: str) need
     while j < acts.len() && !refused {
         match verify.Model.step(sound, s2, acts[j]) {
             Option.Some(n) => {
-                std.test.assert_eq("sound prefix state", canon_state(n), expect[j])
-                s2 = n
-                j = j + 1
+                if canon_state(n) != expect[j] {
+                    refused = true
+                } else {
+                    s2 = n
+                    j = j + 1
+                }
             }
             Option.None => { refused = true }
         }
@@ -237,18 +252,19 @@ pub fn replay_trace(acts: Vec<MAct>, expect: Vec<str>, defect: u8, op: str) need
 }
 
 // The TLC side's digests for the sound model, from the
-// extraction of the reference dump (experiment environment,
-// conformance/nohist-inv.json; set fingerprints there:
-// states 40fed6f8…, transitions 0b1ddd94…).
-pub const TLC_STATES_SUM: u64 = 9018436784108410256
-pub const TLC_STATES_XOR: u64 = 17271831948160141952
-pub const TLC_TRANS_SUM: u64 = 3640183329596199936
-pub const TLC_TRANS_XOR: u64 = 7887597183891040448
+// extraction of the reference dump of the REFINED model
+// (experiment environment, conformance/runs/
+// refined-nohist-inv.json; set fingerprints there:
+// states 382a8ea9…, transitions 8b409b7f…).
+pub const TLC_STATES_SUM: u64 = 15138938549640279024
+pub const TLC_STATES_XOR: u64 = 2758063706140991552
+pub const TLC_TRANS_SUM: u64 = 6339510474238094816
+pub const TLC_TRANS_XOR: u64 = 2872198640126721024
 
 test "conformance: the sound model's transition relation matches the TLC reference" {
     let st = explore_conf(0)
-    std.test.assert_eq("states", st.states, 160992)
-    std.test.assert_eq("transitions", st.transitions, 853864)
+    std.test.assert_eq("states", st.states, 613152)
+    std.test.assert_eq("transitions", st.transitions, 3293048)
     std.test.assert_eq("listed actions with no step", st.listed_none, 0)
     std.test.assert_eq("terminal states", st.terminals, 0)
     std.test.assert_eq("transitions into violating states", st.entering_bad, 0)
@@ -258,11 +274,11 @@ test "conformance: the sound model's transition relation matches the TLC referen
     std.test.assert_eq("transition digest xor", st.t_xor, TLC_TRANS_XOR)
     // Per-action digests, same extraction, in act_index order
     // (AgentRaise is absent from the sound model's alphabet).
-    let exp_count: Vec<u64> = [0, 53664, 11088, 47232, 80496, 12800, 40248, 47232, 26832, 10496, 94464, 160992, 80496, 80496, 107328]
-    let exp_sum: Vec<u64> = [0, 3936429668235056320, 8006109412107845856, 9940167512328246720, 8805571776092647928, 10254535167250414720, 112208356827128776, 2720660438265140160, 7473541916775992896, 8697728882624204544, 2957321752623885696, 17488845732083903424, 16399857507075825888, 11797208146909518912, 5730461502653697792]
-    let exp_xor: Vec<u64> = [0, 3181172590376320576, 3029330484532843008, 8395035003817589952, 17306781824652387712, 9871301730944489664, 16357857815199559360, 3155391118133038016, 8804176895600690496, 17883496603293414080, 10091473370571001792, 16574407604336100864, 9784970627711862144, 7034798560840248672, 11646354873565361824]
+    let exp_count: Vec<u64> = [0, 204384, 39312, 184320, 306576, 92160, 12544, 153288, 92160, 102192, 10240, 368640, 613152, 306576, 306576, 92160, 408768]
+    let exp_sum: Vec<u64> = [0, 7556262090192750272, 3785226637968455776, 16242622094886245632, 3859919481281426632, 14066285529504737152, 6283027678543512576, 1087515309190337240, 8111996282704581248, 14154199690701577472, 3166092103431497472, 12327694372633553536, 9250283787020843456, 16840133974150874080, 10804339763888634880, 3404183095691974528, 4526937098413954176]
+    let exp_xor: Vec<u64> = [0, 8146818496953251648, 5114267060838682112, 2924357311925707200, 6383244872763990656, 6020992772990839488, 12604591811703030464, 15687666877413457568, 239017089814793024, 17016725639695735584, 16837135219108656128, 14647001472325193600, 1913304055349531200, 17399798885433788928, 16593055582301156096, 15566781840294304000, 6691657155492727040]
     let k: u64 = 0
-    while k < 15 {
+    while k < 17 {
         std.test.assert_eq("per-action count", st.act_count[k], exp_count[k])
         std.test.assert_eq("per-action digest sum", st.act_sum[k], exp_sum[k])
         std.test.assert_eq("per-action digest xor", st.act_xor[k], exp_xor[k])
@@ -314,6 +330,18 @@ test "conformance: mutant 6 gains transitions into violating states" {
 
 test "conformance: mutant 7 gains transitions into violating states" {
     let st = explore_conf(7)
+    assert st.entering_bad > 0
+    assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
+}
+
+test "conformance: mutant 8 gains transitions into violating states" {
+    let st = explore_conf(8)
+    assert st.entering_bad > 0
+    assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
+}
+
+test "conformance: mutant 9 gains transitions into violating states" {
+    let st = explore_conf(9)
     assert st.entering_bad > 0
     assert st.t_sum != TLC_TRANS_SUM || st.t_xor != TLC_TRANS_XOR
 }

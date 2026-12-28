@@ -25,8 +25,8 @@ test "lifecycle P6: the sound mandate model explores clean" {
         verify.Proof.Proved { stats } => {
             match stats {
                 verify.ProofStats.Graph { states, edges, .. } => {
-                    std.test.assert_eq("states", states, 160992)
-                    std.test.assert_eq("edges", edges, 853864)
+                    std.test.assert_eq("states", states, 613152)
+                    std.test.assert_eq("edges", edges, 3293048)
                 }
                 _ => std.test.fail_msg("lifecycle P6: stats are not graph stats"),
             }
@@ -43,6 +43,8 @@ test "lifecycle P6 defects: every removed guard is caught" {
     verify.breaks("m5-agent-raise", verdict_of(5), .{ op: .Some("COV-S09") }).assert_caught()
     verify.breaks("m6-grant-while-killed", verdict_of(6), .{ op: .Some("mandate.grant_discipline") }).assert_caught()
     verify.breaks("m7-stranger-grant", verdict_of(7), .{ op: .Some("mandate.grant_discipline") }).assert_caught()
+    verify.breaks("m8-stop-pending-grant", verdict_of(8), .{ op: .Some("mandate.grant_discipline") }).assert_caught()
+    verify.breaks("m9-forfeit-restores", verdict_of(9), .{ op: .Some("mandate.crossing_discipline") }).assert_caught()
 }
 
 // ---------------------------------------------------------------------
@@ -182,4 +184,53 @@ test "lifecycle scenario: two reservations of 2 against an allowance of 3" {
     assert step_none(k2, MAct.Issue { id: 1, tx: 0, amt: 1 })
     // A stranger never reserves, even on a live mandate.
     assert step_none(s2, MAct.Reserve { id: 1, actor: 1 })
+}
+
+// ---------------------------------------------------------------------
+// The refinement of 2026-12-27 (Astra GATE-0, COV-G02 and
+// COV-G03), at the scenario level. A stop merely requested
+// already closes the grant path. A failure known before the
+// signing commitment releases the approval; a failure known
+// after it spends the approval — the reservation returns,
+// the permission does not.
+// ---------------------------------------------------------------------
+
+test "lifecycle refinement: pending stop blocks grants; a crossed approval is spent by failure" {
+    let s0 = start_state()
+    // COV-G02: the stop is only requested, never applied,
+    // and already nothing issues or reserves.
+    let p1 = step_to(s0, MAct.Issue { id: 1, tx: 0, amt: 1 })
+    assert p1.status != 9
+    let p2 = step_to(p1, MAct.RequestStop)
+    assert p2.stop_pending
+    assert step_none(p2, MAct.Issue { id: 2, tx: 0, amt: 1 })
+    assert step_none(p2, MAct.Reserve { id: 1, actor: 0 })
+    // COV-G03, before the crossing: reserve, fail, release —
+    // the approval stands issued again and may re-reserve.
+    let b1 = step_to(s0, MAct.Issue { id: 1, tx: 0, amt: 1 })
+    let b2 = step_to(b1, MAct.Reserve { id: 1, actor: 0 })
+    let b3 = step_to(b2, MAct.Resolve { id: 1, ok: false })
+    let b4 = step_to(b3, MAct.Release { id: 1 })
+    assert b4.status != 9
+    std.test.assert_eq("released approval issued", ap_state(ap_word(b4, 1)), AP_ISSUED)
+    std.test.assert_eq("released reservation returned", b4.reserved, 0)
+    let b5 = step_to(b4, MAct.Reserve { id: 1, actor: 0 })
+    assert b5.status != 9
+    // COV-G03, after the crossing: reserve, cross, fail —
+    // release is refused, forfeit spends the approval, and
+    // the spent approval never reserves again.
+    let a1 = step_to(s0, MAct.Issue { id: 1, tx: 0, amt: 1 })
+    let a2 = step_to(a1, MAct.Reserve { id: 1, actor: 0 })
+    let a3 = step_to(a2, MAct.SignCommit { id: 1 })
+    assert a3.status != 9
+    std.test.assert_eq("crossing recorded", ap_crossed(ap_word(a3, 1)), 1)
+    let a4 = step_to(a3, MAct.Resolve { id: 1, ok: false })
+    assert step_none(a4, MAct.Release { id: 1 })
+    let a5 = step_to(a4, MAct.Forfeit { id: 1 })
+    assert a5.status != 9
+    std.test.assert_eq("forfeited approval spent", ap_state(ap_word(a5, 1)), AP_SPENT)
+    std.test.assert_eq("forfeited reservation returned", a5.reserved, 0)
+    std.test.assert_eq("forfeit consumes nothing", a5.consumed, 0)
+    assert step_none(a5, MAct.Reserve { id: 1, actor: 0 })
+    assert step_none(a5, MAct.Issue { id: 1, tx: 0, amt: 1 })
 }

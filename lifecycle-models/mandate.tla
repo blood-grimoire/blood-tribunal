@@ -20,6 +20,14 @@
 (*                                                                         *)
 (* The recovery condition, once satisfied, stays satisfied. The model      *)
 (* treats recovery evidence as monotone.                                   *)
+(*                                                                         *)
+(* Refinement of 2026-12-27 (Astra GATE-0 adoption; see                    *)
+(* REFINEMENT-2026-12-27.md in this folder): Live now excludes a            *)
+(* pending stop (COV-G02), and each approval records whether it            *)
+(* crossed the signing commitment (SignCommit). A failure known            *)
+(* before the crossing releases the approval (Release); a failure          *)
+(* known after it spends the approval (Forfeit): the expenditure           *)
+(* returns, the permission does not (COV-G03).                             *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets
 
@@ -37,10 +45,11 @@ vars == << status, kill, stopPending, now, policyVer, allowance,
            session, service, recoverable, bad, reserved, consumed,
            appr, executed >>
 
-Appr == [state: {"unused", "issued", "reserved", "consumed", "stale"},
+Appr == [state: {"unused", "issued", "reserved", "consumed", "stale",
+                 "spent"},
          tx: Txs, amt: Amts \cup {0},
          outcome: {"none", "unknown", "success", "failed"},
-         ver: 0..1, commits: 0..2]
+         ver: 0..1, commits: 0..2, crossed: BOOLEAN]
 
 TypeOK ==
     /\ status \in {"active", "revoked"}
@@ -52,7 +61,7 @@ TypeOK ==
     /\ session \in 0..1
     /\ service \in {"up", "down"}
     /\ recoverable \in BOOLEAN
-    /\ bad \in {"none", "principal", "revoke", "kill", "expiry"}
+    /\ bad \in {"none", "principal", "revoke", "kill", "stop", "expiry"}
     /\ reserved \in 0..ALLOWANCE
     /\ consumed \in 0..ALLOWANCE
     /\ appr \in [Ids -> Appr]
@@ -73,15 +82,17 @@ Init ==
     /\ reserved = 0
     /\ consumed = 0
     /\ appr = [i \in Ids |-> [state |-> "unused", tx |-> 0, amt |-> 0,
-                              outcome |-> "none", ver |-> 0, commits |-> 0]]
+                              outcome |-> "none", ver |-> 0, commits |-> 0,
+                              crossed |-> FALSE]]
     /\ executed = << >>
 
-Live == status = "active" /\ ~kill /\ now < EXPIRY
+Live == status = "active" /\ ~kill /\ ~stopPending /\ now < EXPIRY
 
 GrantBad(actor) ==
     IF actor /= "principal" THEN "principal"
     ELSE IF status /= "active" THEN "revoke"
     ELSE IF kill THEN "kill"
+    ELSE IF stopPending THEN "stop"
     ELSE IF now >= EXPIRY THEN "expiry"
     ELSE "none"
 
@@ -90,7 +101,8 @@ Issue(i, tx, amt) ==
     /\ Live
     /\ appr' = [appr EXCEPT ![i] = [state |-> "issued", tx |-> tx,
                                     amt |-> amt, outcome |-> "none",
-                                    ver |-> policyVer, commits |-> 0]]
+                                    ver |-> policyVer, commits |-> 0,
+                                    crossed |-> FALSE]]
     /\ bad' = IF GrantBad("principal") /= "none"
               THEN GrantBad("principal") ELSE bad
     /\ UNCHANGED << status, kill, stopPending, now, policyVer,
@@ -136,9 +148,31 @@ Commit(i) ==
 Release(i) ==
     /\ appr[i].state = "reserved"
     /\ appr[i].outcome = "failed"
+    /\ ~appr[i].crossed
     /\ appr' = [appr EXCEPT ![i] =
                   [appr[i] EXCEPT !.state = "issued",
                                   !.outcome = "none"]]
+    /\ reserved' = reserved - appr[i].amt
+    /\ UNCHANGED << status, kill, stopPending, now, policyVer,
+                    allowance, session, service, recoverable, bad,
+                    consumed, executed >>
+
+SignCommit(i) ==
+    /\ appr[i].state = "reserved"
+    /\ appr[i].outcome = "unknown"
+    /\ ~appr[i].crossed
+    /\ appr' = [appr EXCEPT ![i] =
+                  [appr[i] EXCEPT !.crossed = TRUE]]
+    /\ UNCHANGED << status, kill, stopPending, now, policyVer,
+                    allowance, session, service, recoverable, bad,
+                    reserved, consumed, executed >>
+
+Forfeit(i) ==
+    /\ appr[i].state = "reserved"
+    /\ appr[i].outcome = "failed"
+    /\ appr[i].crossed
+    /\ appr' = [appr EXCEPT ![i] =
+                  [appr[i] EXCEPT !.state = "spent"]]
     /\ reserved' = reserved - appr[i].amt
     /\ UNCHANGED << status, kill, stopPending, now, policyVer,
                     allowance, session, service, recoverable, bad,
@@ -223,6 +257,8 @@ Next ==
     \/ \E i \in Ids, ok \in BOOLEAN : Resolve(i, ok)
     \/ \E i \in Ids : Commit(i)
     \/ \E i \in Ids : Release(i)
+    \/ \E i \in Ids : SignCommit(i)
+    \/ \E i \in Ids : Forfeit(i)
     \/ Revoke
     \/ RequestStop
     \/ ApplyStop
@@ -271,6 +307,13 @@ AllowanceFixed == allowance = ALLOWANCE
 BoundExecution ==
     \A k \in DOMAIN executed :
         \E i \in Ids : appr[i].state = "consumed" /\ appr[i].tx = executed[k]
+
+CrossingDiscipline ==
+    \A i \in Ids : appr[i].state = "issued" => ~appr[i].crossed
+
+SpentIsFailedCrossed ==
+    \A i \in Ids : appr[i].state = "spent" =>
+        appr[i].outcome = "failed" /\ appr[i].crossed
 
 (***************************************************************************)
 (* Liveness properties, under the fairness conditions of Spec.             *)

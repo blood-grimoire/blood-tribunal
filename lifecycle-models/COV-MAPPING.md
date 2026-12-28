@@ -18,8 +18,8 @@ No requirement stands silently dropped.
 | COV-S03 — the executed transaction equals the approved transaction | The commit transition names the approval. The approval carries its transaction. No transition substitutes a transaction. The TLA+ form records each committed transaction in the `executed` history variable and checks each entry against a consumed approval. | Blood: by construction. TLA+: by construction, and checked by invariant `BoundExecution`. |
 | COV-S04 — an approval authorizes at most one execution | The commits counter and the terminal consumed state. | Blood check `COV-S04`. TLA+ invariant `SingleConsume`. |
 | COV-S05 — the policy identity consumed at execution equals the identity in force at authorization | The approval binds the policy version at issue. A reservation under a different version refuses. A policy change stales issued approvals and cannot land while a reservation stands open. A reserved approval therefore always stands under the current version. | Blood guard and check `COV-S08`. TLA+ invariant `CurrentPolicyReserved`. Carried at the version level only. See the gaps. |
-| COV-S06 — expiry, revocation, and the kill switch prevent new authority, and a committed reservation can complete | Both grant transitions, issue and reserve, stand behind the liveness guard. The guard checks active status, the kill switch, and the clock. A grant outside the guard raises the recorded defect code. Commit, release, and resolve carry no liveness guard, so a reservation granted before a stop can still reach its outcome. | Blood check `mandate.grant_discipline`. TLA+ invariant `NoBadGrant`. |
-| COV-S07 — an unknown outcome never restores authority, and consumed implies success | Reserved authority returns only through a release. A release requires a failed outcome. A commit requires a success outcome. | Blood checks `COV-S07` and `COV-S04`, outcome clause. TLA+ invariants `Accounting` and `ConsumeNeedsSuccess`. |
+| COV-S06 — expiry, revocation, and the kill switch prevent new authority, and a committed reservation can complete | Both grant transitions, issue and reserve, stand behind the liveness guard. The guard checks active status, the kill switch, a pending stop, and the clock. A grant outside the guard raises the recorded defect code. Commit, release, and resolve carry no liveness guard, so a reservation granted before a stop can still reach its outcome. The pending-stop clause stands added by the refinement of 2026-12-27. | Blood check `mandate.grant_discipline`. TLA+ invariant `NoBadGrant`. |
+| COV-S07 — an unknown outcome never restores authority, and consumed implies success | Reserved authority returns only through a release. A release requires a failed outcome and no signing crossing. A commit requires a success outcome. A failed outcome after the crossing spends the approval instead: the amount returns, the approval does not. The crossing split stands added by the refinement of 2026-12-27. | Blood checks `COV-S07` and `COV-S04`, outcome clause, with `mandate.crossing_discipline`. TLA+ invariants `Accounting` and `ConsumeNeedsSuccess`, with `CrossingDiscipline` and `SpentIsFailedCrossed`. |
 | COV-S08 — a policy change cannot widen authority and requires re-authorization | The change requires zero open reservations. The change stales every issued approval. A stale approval never reserves. | Blood check `COV-S08`. TLA+ invariant `CurrentPolicyReserved`. |
 | COV-S09 — no agent transition raises the allowance, a limit, an expiry, or a cap | No sound transition writes the allowance after initialization. The defect model adds an agent raise action, and the checker catches it. | Blood check `COV-S09`. TLA+ invariant `AllowanceFixed`. |
 | COV-S10 — the network identity binds the authorization | Not carried. See the gaps. | Gap. |
@@ -45,6 +45,31 @@ The Blood form audits liveness one step at a time over the explored space.
 The Blood form does not check temporal properties.
 The TLA+ form carries the temporal properties.
 The tribunal record states which checker ran which form.
+
+## The refinement of 2026-12-27
+
+Astra's GATE-0 review named three differences between this model and the framework it specifies, COV-G01 to COV-G03.
+The adoption of that review refined the model.
+The full record stands in `REFINEMENT-2026-12-27.md` in this folder.
+
+COV-G01 stands a framework obligation, not a model change.
+The model's `Live` condition speaks of mandate state only.
+Principal authentication, service availability, durable-store availability, and session conditions stand enforced by the framework, outside the model.
+No verdict of this case stands cited as proof of those controls.
+
+COV-G02 stands adopted into the model.
+A durably accepted stop request blocks new grants at once.
+The liveness guard in both forms excludes a pending stop, and the bad-grant discipline names the grant `stop`.
+Defect 8 removes the clause, in both forms, and the checker catches the removal.
+
+COV-G03 stands adopted into the model.
+Each approval carries a crossing flag, set by the sign-commit step while its outcome stands unknown.
+A failure before the crossing releases the approval.
+A failure after the crossing spends it, through the forfeit step: the amount returns, the approval never does.
+Defect 9 makes the forfeit step restore the approval under a standing crossing, in both forms, and the crossing discipline catches it.
+
+The conformance result of Milestone 4 stands scoped to the model before this refinement.
+The refined model carries its own figures, in the refinement record.
 
 ## Gaps
 

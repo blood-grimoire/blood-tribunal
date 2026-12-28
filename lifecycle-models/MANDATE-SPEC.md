@@ -54,9 +54,11 @@ Each approval binds one transaction digest.
 Each approval binds one amount.
 Each approval binds the policy version in force at issue.
 An approval stands in one state at a time.
-The states are unused, issued, reserved, consumed, and stale.
+The states are unused, issued, reserved, consumed, stale, and spent.
 A consumed approval is terminal.
 A consumed approval never authorizes again.
+A spent approval is terminal.
+A spent approval never authorizes again.
 A stale approval never authorizes.
 An approval becomes stale when the policy changes after its issue.
 
@@ -75,14 +77,21 @@ A failure outcome lets the reservation release.
 A release returns the amount to free authority and returns the approval to issued.
 An unknown outcome restores nothing.
 Authority under an unknown outcome stays reserved.
+An approval can cross the signing commitment while its outcome stands unknown.
+The crossing is a step of its own, and the approval carries the crossing from then on.
+A failure that arrives before the crossing releases, as above.
+A failure that arrives after the crossing spends the approval instead.
+A spend returns the amount to free authority.
+A spend never returns the approval.
+Restoring an amount and restoring an approval are separate acts.
 
 ## The stops
 
 The operator can revoke the mandate.
 Revocation is immediate.
 The operator can request the kill switch from any active state.
-A requested stop takes effect as its own step.
-A stop prevents new grants.
+A requested stop prevents new grants from the moment of the request.
+The stop completes as its own later step.
 A stop does not reverse an operation that a reservation already committed.
 A reservation granted before a stop can still reach its outcome.
 The model distinguishes new authority from authority already committed.
